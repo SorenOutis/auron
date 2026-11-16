@@ -22,51 +22,61 @@ export function AppShell({
 
   return (
     <div className="flex min-h-full flex-col">
-      <header className="border-b border-white/10 bg-auron-900/60 backdrop-blur">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-6 py-3">
+      <header className="border-b border-ink-800">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-6 py-3">
+          <div className="flex items-baseline gap-5">
+            <span className="font-serif text-[19px] leading-none tracking-tight text-bone">
+              Auron
+            </span>
+            <span className="label-micro hidden sm:inline">multi-agent workflow platform</span>
+          </div>
+
           <div className="flex items-center gap-6">
-            <span className="text-lg font-semibold tracking-tight text-white">Auron</span>
-            <nav aria-label="Main" className="flex gap-1">
+            <nav aria-label="Main" className="flex items-center gap-5">
               {NAV.map((item) => (
                 <button
                   key={item.view}
                   type="button"
                   aria-current={current === item.view ? 'page' : undefined}
                   onClick={() => onNavigate(item.view)}
-                  className={`rounded-lg px-3 py-1.5 text-sm transition ${
+                  className={`cursor-pointer border-b-2 pb-0.5 text-[13px] transition-colors ${
                     current === item.view
-                      ? 'bg-white/10 text-white'
-                      : 'text-slate-400 hover:text-white'
+                      ? 'border-ember text-bone'
+                      : 'border-transparent text-ink-500 hover:text-ink-300'
                   }`}
                 >
                   {item.label}
                 </button>
               ))}
             </nav>
-          </div>
 
-          <div className="flex items-center gap-4">
-            {user !== null && (
-              <span className="hidden text-sm text-slate-400 sm:inline">{user.email}</span>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                void signOut()
-              }}
-              className="rounded-lg border border-white/10 px-3 py-1.5 text-sm text-slate-300 transition hover:border-white/20 hover:text-white"
-            >
-              Sign out
-            </button>
+            <div className="flex items-center gap-4 border-l border-ink-800 pl-4">
+              {user !== null && (
+                <span className="hidden font-mono text-[11px] text-ink-500 md:inline">
+                  {user.email}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  void signOut()
+                }}
+                className="btn-quiet"
+              >
+                Sign out
+              </button>
+            </div>
           </div>
         </div>
       </header>
 
       <main className="mx-auto w-full max-w-5xl flex-1 px-6 py-10">{children}</main>
 
-      <footer className="border-t border-white/5 px-6 py-4 text-center text-xs text-slate-600">
-        Generated content is AI-produced and may be inaccurate. Sources are retained for
-        review.
+      <footer className="border-t border-ink-800 px-6 py-4">
+        <p className="mx-auto max-w-5xl font-mono text-[10px] uppercase tracking-[0.14em] text-ink-600">
+          Generated content is AI-produced and may be inaccurate · sources are retained for
+          review
+        </p>
       </footer>
     </div>
   )

@@ -4,44 +4,42 @@ import { describeError, useAuth } from '../features/auth/AuthContext'
 import { api } from '../lib/api'
 import type { Health } from '../lib/api'
 
-function StatusPill({ health }: { health: Health | null }) {
+function statusOf(health: Health | null): { label: string; glyph: string; tone: string } {
   if (health === null) {
-    return (
-      <span className="rounded-full border border-white/10 px-2.5 py-0.5 text-xs text-slate-400">
-        checking…
-      </span>
-    )
+    return { label: 'unknown', glyph: 'glyph-idle', tone: 'text-ink-500' }
   }
-
-  const ok = health.status === 'ok'
-  const classes = ok
-    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-    : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
-
-  return (
-    <span className={`rounded-full border px-2.5 py-0.5 text-xs ${classes}`}>
-      {ok ? 'healthy' : 'degraded'}
-    </span>
-  )
+  if (health.status === 'ok') {
+    return { label: 'healthy', glyph: 'glyph-ok', tone: 'text-moss' }
+  }
+  return { label: 'degraded', glyph: 'glyph-warn', tone: 'text-ochre' }
 }
 
-function Card({
-  title,
-  action,
-  children,
+function StatCell({
+  label,
+  value,
+  detail,
+  glyph,
+  tone,
 }: {
-  title: string
-  action?: React.ReactNode
-  children: React.ReactNode
+  label: string
+  value: string
+  detail?: string
+  glyph?: string
+  tone?: string
 }) {
   return (
-    <section className="rounded-xl border border-white/10 bg-white/[0.03] p-5">
-      <div className="mb-4 flex items-center justify-between">
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-400">{title}</h2>
-        {action}
+    <div className="border-t border-ink-800 px-0 py-4 sm:px-5 sm:first:pl-0 sm:border-l sm:first:border-l-0">
+      <div className="flex items-center gap-2">
+        {glyph !== undefined && <span className={`glyph ${glyph}`} aria-hidden="true" />}
+        <span className="label-micro">{label}</span>
       </div>
-      {children}
-    </section>
+      <p className={`mt-2 font-mono text-[15px] ${tone ?? 'text-bone'}`}>{value}</p>
+      {detail !== undefined && (
+        <p className="mt-1 truncate font-mono text-[11px] text-ink-600" title={detail}>
+          {detail}
+        </p>
+      )}
+    </div>
   )
 }
 
@@ -64,94 +62,110 @@ export function DashboardPage({ onManageProviders }: { onManageProviders: () => 
     void refreshHealth()
   }, [refreshHealth])
 
+  const status = statusOf(health)
+  const database = health?.checks.database
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-10">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight text-white">
+        <h1 className="font-serif text-[26px] leading-none tracking-tight text-bone">
           Welcome back{user !== null ? `, ${user.name}` : ''}
         </h1>
-        <p className="mt-1 text-sm text-slate-400">
-          Submit a task, then watch the agents work through it step by step.
+        <p className="mt-2 text-[13px] text-ink-400">
+          Submit a task, then follow each agent as it works through it.
         </p>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Card
-          title="System status"
-          action={
-            <button
-              type="button"
-              onClick={() => {
-                void refreshHealth()
-              }}
-              className="text-xs text-slate-400 underline-offset-2 hover:text-white hover:underline"
-            >
-              Refresh
+      <section aria-labelledby="system-heading">
+        <div className="flex items-center justify-between">
+          <h2 id="system-heading" className="label-micro">
+            System
+          </h2>
+          <button
+            type="button"
+            onClick={() => {
+              void refreshHealth()
+            }}
+            className="btn-quiet"
+          >
+            Refresh
+          </button>
+        </div>
+
+        <div className="mt-1 grid grid-cols-1 gap-y-0 sm:grid-cols-3">
+          <StatCell
+            label="API"
+            value={status.label}
+            glyph={status.glyph}
+            tone={status.tone}
+          />
+          <StatCell
+            label="Database"
+            value={database === undefined ? 'unknown' : database.ok ? 'reachable' : 'unreachable'}
+            detail={database?.detail}
+            glyph={database === undefined ? 'glyph-idle' : database.ok ? 'glyph-ok' : 'glyph-bad'}
+            tone={database === undefined ? undefined : database.ok ? 'text-moss' : 'text-rust'}
+          />
+          <StatCell label="Version" value={health?.version ?? '—'} />
+        </div>
+
+        {healthError !== null && (
+          <p role="alert" className="mt-4 border-l-2 border-rust bg-rust/5 py-1.5 pl-3 text-[12px] text-rust">
+            {healthError}
+          </p>
+        )}
+      </section>
+
+      <div className="grid gap-10 lg:grid-cols-[1fr_320px]">
+        <section aria-labelledby="workflows-heading">
+          <div className="flex items-center justify-between">
+            <h2 id="workflows-heading" className="label-micro">
+              Recent workflows
+            </h2>
+            <button type="button" disabled className="btn-quiet">
+              New workflow
             </button>
-          }
-        >
-          <div className="flex items-center gap-3">
-            <StatusPill health={health} />
-            {health !== null && (
-              <span className="text-xs text-slate-500">API v{health.version}</span>
-            )}
           </div>
 
-          {health !== null && (
-            <ul className="mt-4 space-y-2">
-              {Object.entries(health.checks).map(([name, check]) => (
-                <li key={name} className="flex items-start gap-2 text-sm">
-                  <span
-                    className={check.ok ? 'text-emerald-400' : 'text-amber-400'}
-                    aria-hidden="true"
+          <table className="mt-2 w-full border-collapse text-left">
+            <thead>
+              <tr className="border-y border-ink-800">
+                {['Title', 'Created', 'Status', 'Duration'].map((heading) => (
+                  <th
+                    key={heading}
+                    scope="col"
+                    className="py-2 pr-4 font-mono text-[10px] font-normal uppercase tracking-[0.12em] text-ink-600 last:pr-0"
                   >
-                    {check.ok ? '●' : '▲'}
-                  </span>
-                  <span className="text-slate-300">{name}</span>
-                  <span className="text-slate-500">{check.detail}</span>
-                </li>
-              ))}
-            </ul>
-          )}
+                    {heading}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td colSpan={4} className="py-8 text-[13px] text-ink-500">
+                  No workflows yet. Task creation arrives with the orchestration engine.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
 
-          {healthError !== null && (
-            <p role="alert" className="mt-4 text-sm text-red-300">
-              {healthError}
+        <section aria-labelledby="providers-heading">
+          <h2 id="providers-heading" className="label-micro">
+            Providers
+          </h2>
+          <div className="mt-2 border-t border-ink-800 pt-4">
+            <p className="text-[13px] leading-relaxed text-ink-400">
+              No provider is configured yet. Auron needs an OpenAI-compatible endpoint or a
+              local Ollama runtime before a workflow can run.
             </p>
-          )}
-        </Card>
-
-        <Card title="Model providers">
-          <p className="text-sm text-slate-400">
-            No provider is configured yet. Auron needs an OpenAI-compatible endpoint or a
-            local Ollama runtime before a workflow can run.
-          </p>
-          <button
-            type="button"
-            onClick={onManageProviders}
-            className="mt-4 rounded-lg border border-white/10 px-3 py-1.5 text-sm text-slate-200 hover:border-white/25"
-          >
-            Add provider
-          </button>
-        </Card>
+            <button type="button" onClick={onManageProviders} className="btn mt-4">
+              Add provider
+            </button>
+          </div>
+        </section>
       </div>
-
-      <Card
-        title="Recent workflows"
-        action={
-          <button
-            type="button"
-            disabled
-            className="cursor-not-allowed rounded-lg border border-white/10 px-3 py-1.5 text-sm text-slate-500"
-          >
-            New workflow — Phase 3
-          </button>
-        }
-      >
-        <p className="text-sm text-slate-400">
-          No workflows yet. Task creation arrives with the orchestration engine.
-        </p>
-      </Card>
     </div>
   )
 }

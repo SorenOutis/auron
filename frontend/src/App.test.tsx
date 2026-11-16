@@ -69,7 +69,8 @@ describe('DashboardPage', () => {
 
     expect(await screen.findByText('healthy')).toBeTruthy()
     expect(screen.getByText('connection established')).toBeTruthy()
-    expect(screen.getByText(/API v0\.1\.0/)).toBeTruthy()
+    // Version lives in the system strip; the page header no longer repeats it.
+    expect(screen.getByText('0.1.0')).toBeTruthy()
   })
 
   it('reports a degraded system rather than claiming success', async () => {
