@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 import pytest
 from pydantic import ValidationError
 
@@ -12,6 +14,23 @@ SECRETS = {
     "auron_jwt_secret": "jwt-secret-placeholder",
     "auron_admin_password_hash": "$argon2id$v=19$m=65536,t=3,p=4$hash",
 }
+
+_ENV_PREFIXES = ("AURON_", "MODEL_", "MAX_")
+_ENV_EXACT = {"DATABASE_URL", "TAVILY_API_KEY", "FALLBACK_POLICY"}
+
+
+@pytest.fixture(autouse=True)
+def isolated_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Strip application variables so these tests describe configuration, not the host.
+
+    `_env_file=None` only disables .env reading; pydantic-settings still reads
+    os.environ. That difference made CI fail: it exports AURON_SECRET_KEY and
+    AURON_JWT_SECRET, so the production test found only the password hash missing and
+    reported one variable instead of three.
+    """
+    for name in list(os.environ):
+        if name.startswith(_ENV_PREFIXES) or name in _ENV_EXACT:
+            monkeypatch.delenv(name, raising=False)
 
 
 def build(**overrides) -> Settings:
