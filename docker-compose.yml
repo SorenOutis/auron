@@ -5,21 +5,27 @@
 # scenario can be demonstrated against a real local model without GPU
 # passthrough. The backend reaches it at http://host.docker.internal:11434
 # (macOS/Windows) or via a host gateway entry on Linux. See README.
-
+#
+# There is no database password in this file, deliberately. This stack is for local
+# development: it publishes on the loopback interface only and holds throwaway data,
+# so password authentication would add a credential to manage and a secret to leak
+# without protecting anything. Any non-local deployment must set a password through
+# its own environment instead of editing this file.
 services:
   postgres:
     image: postgres:17-alpine
     container_name: auron-postgres
     environment:
-      POSTGRES_USER: auron
-      POSTGRES_PASSWORD: auron
-      POSTGRES_DB: auron
+      POSTGRES_USER: ${AURON_DB_USER:-auron}
+      POSTGRES_DB: ${AURON_DB_NAME:-auron}
+      # Loopback-only development instance; see the note above.
+      POSTGRES_HOST_AUTH_METHOD: trust
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - auron-pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U auron -d auron"]
+      test: ["CMD-SHELL", "pg_isready -U ${AURON_DB_USER:-auron} -d ${AURON_DB_NAME:-auron}"]
       interval: 5s
       timeout: 5s
       retries: 10

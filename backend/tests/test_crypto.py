@@ -13,6 +13,10 @@ from app.core.crypto import (
 )
 from app.core.settings import Settings
 
+# Deliberately low entropy and obviously synthetic: it exercises the same code path as
+# a real key without resembling a credential to a secret scanner.
+PLAINTEXT = "sk-placeholder-not-a-real-key"
+
 
 def settings(key: str = "") -> Settings:
     return Settings(_env_file=None, auron_secret_key=key)
@@ -22,11 +26,11 @@ def test_round_trip():
     key = Fernet.generate_key().decode()
     cfg = settings(key)
 
-    token = encrypt_secret("sk-live-abcdefghijkl", cfg)
+    token = encrypt_secret(PLAINTEXT, cfg)
 
     assert token is not None
-    assert "sk-live" not in token
-    assert decrypt_secret(token, cfg) == "sk-live-abcdefghijkl"
+    assert PLAINTEXT not in token
+    assert decrypt_secret(token, cfg) == PLAINTEXT
 
 
 def test_none_passes_through_for_providers_without_keys():
@@ -44,7 +48,7 @@ def test_encrypting_without_a_key_fails_with_actionable_message():
 
 
 def test_decrypting_with_a_different_key_fails_loudly():
-    token = encrypt_secret("sk-live-abcdefghijkl", settings(Fernet.generate_key().decode()))
+    token = encrypt_secret(PLAINTEXT, settings(Fernet.generate_key().decode()))
 
     with pytest.raises(SecretDecryptionError):
         decrypt_secret(token, settings(Fernet.generate_key().decode()))
@@ -53,7 +57,7 @@ def test_decrypting_with_a_different_key_fails_loudly():
 def test_tampered_ciphertext_fails_loudly():
     key = Fernet.generate_key().decode()
     cfg = settings(key)
-    token = encrypt_secret("sk-live-abcdefghijkl", cfg)
+    token = encrypt_secret(PLAINTEXT, cfg)
     assert token is not None
 
     with pytest.raises(SecretDecryptionError):

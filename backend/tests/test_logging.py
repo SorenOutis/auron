@@ -38,17 +38,17 @@ def test_filter_leaves_ordinary_records_reformattable():
 
 
 def test_secrets_interpolated_as_arguments_are_redacted():
-    record = make_record("calling provider with %s", ("Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig",))
+    record = make_record("calling provider with %s", ("Bearer notarealtoken0000",))
 
     RedactionFilter().filter(record)
 
     message = record.getMessage()
     assert REDACTED in message
-    assert "eyJhbGciOiJIUzI1NiJ9" not in message
+    assert "notarealtoken0000" not in message
 
 
 def test_records_without_placeholders_still_format_after_redaction():
-    record = make_record("api key sk-live-abcdefghijklmnop leaked")
+    record = make_record("api key sk-placeholder-not-a-real-key leaked")
 
     RedactionFilter().filter(record)
 

@@ -29,9 +29,11 @@ jobs:
           --health-retries 10
     env:
       DATABASE_URL: postgresql+asyncpg://auron:auron@localhost:5432/auron
-      # Development values. CI never runs the app in production mode, and
-      # Settings.validate_for_startup() only demands secrets when AURON_ENV=production.
-      AURON_SECRET_KEY: 5Yk3Q0Vd2r7mB1sXQ0oJ0m6h1yQK8mY0kZ7cQ2s0V3E=
+      # Throwaway values for the test run. Not credentials: the key below is 32 zero
+      # bytes base64-encoded, which is a structurally valid Fernet key that protects
+      # nothing. Settings only requires these to be present outside development, and
+      # no real data exists in CI.
+      AURON_SECRET_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
       AURON_JWT_SECRET: ci-only-jwt-secret-value-not-used-anywhere-else
     steps:
       - uses: actions/checkout@v4
