@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (ruff, pytest)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: auron
+          POSTGRES_PASSWORD: auron
+          POSTGRES_DB: auron
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U auron -d auron"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql+asyncpg://auron:auron@localhost:5432/auron
+      # Development values. CI never runs the app in production mode, and
+      # Settings.validate_for_startup() only demands secrets when AURON_ENV=production.
+      AURON_SECRET_KEY: 5Yk3Q0Vd2r7mB1sXQ0oJ0m6h1yQK8mY0kZ7cQ2s0V3E=
+      AURON_JWT_SECRET: ci-only-jwt-secret-value-not-used-anywhere-else
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - name: Install dependencies
+        working-directory: backend
+        run: uv sync --locked
+
+      - name: Lint
+        working-directory: backend
+        run: uv run ruff check .
+
+      - name: Unit and API tests (no network, no database)
+        working-directory: backend
+        run: uv run pytest
+
+      - name: Apply migrations
+        working-directory: backend
+        run: uv run alembic upgrade head
+
+      - name: Integration tests (live PostgreSQL)
+        working-directory: backend
+        run: uv run pytest -m integration
+
+      - name: Verify the migration chain renders without a database
+        working-directory: backend
+        run: uv run alembic upgrade head --sql > /dev/null
+
+  frontend:
+    name: Frontend (vitest, tsc, build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Component tests
+        working-directory: frontend
+        run: npm test
+
+      - name: Typecheck and build
+        working-directory: frontend
+        run: npm run build
