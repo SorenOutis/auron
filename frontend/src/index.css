@@ -1,11 +1,48 @@
 @import 'tailwindcss';
 
+/*
+ * Auron design system.
+ *
+ * Direction: an engineering instrument, not a chatbot landing page.
+ *
+ *  - Warm graphite, not blue-grey. Blue-violet hue is the default "AI product" tell.
+ *  - One accent (ember/vermilion), used once per screen for the primary action.
+ *  - Status colours are desaturated and always paired with a text label; colour alone
+ *    never carries meaning, which also keeps it readable for colour-blind users.
+ *  - Square corners, hairline rules and typographic hierarchy instead of drop shadows,
+ *    glows, or gradients. Nothing here fades into anything else.
+ *  - Technical values are monospaced: endpoint URLs, model names, keys, versions.
+ */
+
 @theme {
-  --color-auron-950: oklch(0.19 0.03 265);
-  --color-auron-900: oklch(0.24 0.035 265);
-  --color-auron-800: oklch(0.31 0.04 265);
-  --color-auron-500: oklch(0.62 0.16 265);
-  --color-auron-400: oklch(0.72 0.14 265);
+  /* Warm graphite: hue 70 with a trace of chroma reads as paper-grey, not slate. */
+  --color-ink-950: oklch(0.17 0.006 70);
+  --color-ink-900: oklch(0.21 0.007 70);
+  --color-ink-850: oklch(0.245 0.008 70);
+  --color-ink-800: oklch(0.28 0.008 70);
+  --color-ink-700: oklch(0.36 0.009 70);
+  --color-ink-600: oklch(0.47 0.009 70);
+  --color-ink-500: oklch(0.59 0.008 70);
+  --color-ink-400: oklch(0.71 0.007 70);
+  --color-ink-300: oklch(0.82 0.006 75);
+  --color-bone: oklch(0.955 0.004 85);
+
+  /* Accent: vermilion. One per screen, and only for the primary action. */
+  --color-ember: oklch(0.635 0.155 38);
+  --color-ember-dim: oklch(0.5 0.12 38);
+
+  /* Semantic: desaturated so they read as text, not as decoration. */
+  --color-moss: oklch(0.68 0.085 152);
+  --color-ochre: oklch(0.78 0.1 82);
+  --color-rust: oklch(0.63 0.13 25);
+
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial,
+    sans-serif;
+  --font-mono:
+    ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono',
+    monospace;
+  --font-serif: ui-serif, Georgia, 'Iowan Old Style', 'Times New Roman', serif;
 }
 
 html,
@@ -16,9 +53,85 @@ body,
 
 body {
   margin: 0;
-  background-color: var(--color-auron-950);
-  color: oklch(0.93 0.01 265);
-  font-family:
-    ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  background-color: var(--color-ink-950);
+  color: var(--color-bone);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background-color: var(--color-ember);
+  color: var(--color-ink-950);
+}
+
+:focus-visible {
+  outline: 1px solid var(--color-ember);
+  outline-offset: 2px;
+}
+
+@layer components {
+  /* Micro-label: the mono uppercase caption used above every value. */
+  .label-micro {
+    @apply font-mono text-[10px] uppercase tracking-[0.16em] text-ink-500;
+  }
+
+  /* Underline field. No box, no fill: the rule is the affordance. */
+  .field {
+    @apply w-full appearance-none border-b border-ink-700 bg-transparent px-0 py-2 text-sm text-bone outline-none transition-colors placeholder:text-ink-600 hover:border-ink-600 focus:border-ember;
+  }
+
+  .btn {
+    @apply inline-flex cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap border border-ink-700 px-3 py-1.5 text-[13px] text-ink-300 transition-colors hover:border-ink-500 hover:text-bone disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-ink-700 disabled:hover:text-ink-300;
+  }
+
+  .btn-primary {
+    @apply border-ember bg-ember text-ink-950 hover:border-ember hover:bg-ember hover:text-ink-950;
+  }
+
+  /* A disabled primary is not an action, so it drops the accent entirely rather than
+     becoming a muddy filled block that still reads as the thing to click. */
+  .btn-primary:disabled {
+    @apply border-ink-700 bg-transparent text-ink-500 hover:bg-transparent hover:text-ink-500;
+  }
+
+  .btn-danger {
+    @apply border-ink-700 text-ink-400 hover:border-rust hover:text-rust;
+  }
+
+  /* Text-only action: used for row-level controls so rows stay quiet. */
+  .btn-quiet {
+    @apply cursor-pointer font-mono text-[11px] uppercase tracking-[0.12em] text-ink-500 underline-offset-4 transition-colors hover:text-bone hover:underline disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:text-ink-500 disabled:hover:no-underline;
+  }
+
+  .rule {
+    @apply border-t border-ink-800;
+  }
+
+  /* Status glyph: a small square, not a pill. Shape carries state with the label. */
+  .glyph {
+    @apply inline-block size-1.5 shrink-0;
+  }
+
+  .glyph-ok {
+    @apply bg-moss;
+  }
+
+  .glyph-warn {
+    @apply bg-ochre;
+  }
+
+  .glyph-bad {
+    @apply bg-rust;
+  }
+
+  .glyph-idle {
+    @apply bg-ink-600;
+  }
+
+  .tag {
+    @apply inline-flex items-center border border-ink-700 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.12em] text-ink-400;
+  }
 }

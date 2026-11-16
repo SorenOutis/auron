@@ -181,7 +181,7 @@ def build_provider(config: ProviderConfig, settings: Settings) -> ModelProvider:
 
     if config.provider_type == "ollama":
         return OllamaProvider(
-            config_id=0,
+            config_id=config.id,
             model_name=config.model_name,
             host=config.base_url,
             default_timeout_s=timeout_s,
@@ -189,7 +189,7 @@ def build_provider(config: ProviderConfig, settings: Settings) -> ModelProvider:
 
     api_key = decrypt_secret(config.encrypted_api_key, settings)
     provider = OpenAICompatibleProvider(
-        config_id=0,
+        config_id=config.id,
         base_url=config.base_url,
         model_name=config.model_name,
         api_key=api_key,

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import time
+import uuid
 from collections.abc import Sequence
 
 import httpx
@@ -36,7 +37,7 @@ class OllamaProvider:
     def __init__(
         self,
         *,
-        config_id: int,
+        config_id: uuid.UUID | None,
         model_name: str,
         host: str = "http://localhost:11434",
         default_timeout_s: float = 120.0,

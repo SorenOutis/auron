@@ -10,7 +10,9 @@ Full specification: [`auron_project_plan.md`](./auron_project_plan.md).
 
 ## Status
 
-This repository is at the end of **Phase 0** with the core of **Phase 2** complete.
+Phases 0–4 are complete: the provider layer, the orchestration core, and live
+monitoring with replay, cancellation, history, and export. Phase 5 (Analyst, Fact
+Checker, Reviewer) is next.
 
 | Area | State |
 |---|---|
@@ -22,22 +24,55 @@ This repository is at the end of **Phase 0** with the core of **Phase 2** comple
 | `FakeProvider` + failure injection | Done |
 | Fallback resolver with policy matrix | Done, 12 tests |
 | Structured-output probe (fallback eligibility) | Done |
-| FastAPI app, `/api/health`, error handlers, request IDs | Done, verified by booting uvicorn |
-| SQLAlchemy models + Alembic migration | Done, applied to PostgreSQL 17 |
-| Single-user auth (Argon2 + JWT cookie), seeded account | Done, 24 tests + live login verified |
+| FastAPI app, `/api/health`, error handlers, request IDs | Done |
+| SQLAlchemy models + Alembic migrations | Done, applied to PostgreSQL 17 |
+| Single-user auth (Argon2 + JWT cookie), seeded account | Done, 24 tests |
 | Provider credential encryption (Fernet) | Done |
-| PostgreSQL 17 (native service, port 5432) | Running, migrations applied |
-| React 19 + TypeScript + Tailwind shell (login, dashboard) | Done, 18 component tests |
-| Provider settings API (CRUD, connection test, capability probe, rate limit) | Done, 19 integration tests |
-| Provider settings page | Done, 18 component tests |
-| Search tool (`SearchProvider`) | Not started — Phase 3 |
-| Workflow tables, runs, steps, events | Not started — Phase 3 |
-| LangGraph orchestration | Not started — Phase 3 |
-| Workflow monitor, history, results pages | Not started — Phase 4 |
+| Provider settings API + page | Done |
+| Search tool (`SearchProvider`, Tavily, fake corpus) | Done, 27 tests |
+| Workflow tables, runs, steps, sources (migration `0002`) | Done |
+| LangGraph orchestration (Orchestrator → Research → Writer) | Done |
+| Budgets, retries, cooperative cancellation, orphan recovery | Done |
+| Workflow create/run/read API + workflow page | Done |
+| Event log (`agent_events`) + in-process bus | Done |
+| SSE stream with `Last-Event-ID` replay | Done, 13 end-to-end tests |
+| Live monitor: activity log, progress against the plan | Done |
+| Markdown and JSON export | Done |
+| Run history across workflows | Done |
+| Analyst, Fact Checker, Reviewer, revisions | Not started — Phase 5 |
+| Deployment, evaluation, docs | Not started — Phases 6–7 |
 
-**Backend:** 130 offline tests + 19 live-database integration tests pass.
-**Frontend:** 18 component tests pass, TypeScript build clean.
+**Backend:** 239 offline tests + 49 live-database integration tests pass.
+**Frontend:** 40 component tests pass, TypeScript build clean.
 Neither suite touches the network.
+
+### What a run does today
+
+`POST /api/workflows/{id}/run` queues a run and executes it outside the request:
+an Orchestrator plans the task against a fixed graph, a Research step retrieves sources
+through the search tool and labels them `S1..Sn`, and a Writer drafts the deliverable
+citing only those labels. Every step records the provider row, model, tokens, latency,
+retry count, and any fallback switch.
+
+### Watching a run
+
+Every step writes rows to `agent_events` as it happens, and
+`GET /api/runs/{id}/events` streams them as SSE. The stream is a convenience, not the
+record: reconnecting with `Last-Event-ID` replays from the database, a client that falls
+behind is told to `resync` instead of being handed a gap, and the page refetches the run
+record on every terminal event. `GET /api/runs/{id}/export?format=md|json` produces a
+document — the JSON one includes the event log, so an export is auditable on its own.
+
+Two things are deliberately loud rather than silent:
+
+- A **missing `TAVILY_API_KEY`** fails the research step with `search_unavailable` and
+  the missing variable named, instead of producing a sourceless draft.
+- A plan that selects an agent this build does not implement yet (analysis, fact check,
+  review) has that branch **switched off and reported** rather than ignored.
+
+Run the workflow API without any provider configured and starting a run returns `409
+workflow_not_runnable`; point it at an unreachable endpoint and the run fails with
+`provider_connection` after its retry budget, with the step record showing the attempts.
 
 ## Prerequisites
 

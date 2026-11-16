@@ -3,6 +3,12 @@ import type { FormEvent } from 'react'
 
 import { describeError, useAuth } from './AuthContext'
 
+const PIPELINE = [
+  { step: '01', name: 'Orchestrator', note: 'plans within a fixed graph and a hard budget' },
+  { step: '02', name: 'Research', note: 'retrieves sources through one allowlisted tool' },
+  { step: '03', name: 'Writer', note: 'cites only sources it was given, by id' },
+]
+
 export function LoginPage() {
   const { signIn } = useAuth()
   const [email, setEmail] = useState('')
@@ -24,67 +30,97 @@ export function LoginPage() {
   }
 
   return (
-    <main className="flex min-h-full items-center justify-center px-6 py-16">
-      <div className="w-full max-w-sm">
-        <div className="mb-8 text-center">
-          <h1 className="text-3xl font-semibold tracking-tight text-white">Auron</h1>
-          <p className="mt-2 text-sm text-slate-400">Multi-agent AI workflow platform</p>
-        </div>
+    <main className="min-h-full">
+      <div className="mx-auto grid min-h-screen max-w-5xl grid-cols-1 gap-y-12 px-6 py-10 lg:grid-cols-[1fr_340px] lg:gap-x-14 lg:py-16">
+        {/* Left: what this is. Deliberately not a marketing hero — three lines about
+            how the system actually behaves, because that is what the tool is. */}
+        <section className="flex flex-col">
+          <div>
+            <div className="flex items-baseline gap-4">
+              <span className="font-serif text-[26px] leading-none tracking-tight text-bone">
+                Auron
+              </span>
+              <span className="label-micro">multi-agent workflow platform</span>
+            </div>
 
-        <form
-          onSubmit={handleSubmit}
-          className="rounded-xl border border-white/10 bg-white/[0.03] p-6 shadow-xl"
-        >
-          <label className="block text-sm font-medium text-slate-300" htmlFor="email">
-            Email
-          </label>
-          <input
-            id="email"
-            type="email"
-            autoComplete="username"
-            required
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-            className="mt-1.5 w-full rounded-lg border border-white/10 bg-auron-950 px-3 py-2 text-sm text-white outline-none focus:border-auron-500"
-          />
-
-          <label
-            className="mt-4 block text-sm font-medium text-slate-300"
-            htmlFor="password"
-          >
-            Password
-          </label>
-          <input
-            id="password"
-            type="password"
-            autoComplete="current-password"
-            required
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            className="mt-1.5 w-full rounded-lg border border-white/10 bg-auron-950 px-3 py-2 text-sm text-white outline-none focus:border-auron-500"
-          />
-
-          {error !== null && (
-            <p
-              role="alert"
-              className="mt-4 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-200"
-            >
-              {error}
+            <h1 className="mt-10 max-w-lg font-serif text-[34px] leading-[1.15] text-bone">
+              A research task, worked through by a team of agents you can watch.
+            </h1>
+            <p className="mt-4 max-w-md text-[13px] leading-relaxed text-ink-400">
+              Each step is attributed to the model that produced it. Provider fallback is
+              never silent, and a workflow that runs out of budget stops instead of
+              improvising.
             </p>
-          )}
+          </div>
 
-          <button
-            type="submit"
-            disabled={submitting}
-            className="mt-6 w-full rounded-lg bg-auron-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-auron-400 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {submitting ? 'Signing in…' : 'Sign in'}
-          </button>
-        </form>
+          <ol className="mt-16 hidden max-w-md lg:block">
+            {PIPELINE.map((item) => (
+              <li
+                key={item.step}
+                className="grid grid-cols-[2.5rem_7rem_1fr] items-baseline gap-4 border-t border-ink-800 py-3 last:border-b"
+              >
+                <span className="font-mono text-[11px] text-ink-600">{item.step}</span>
+                <span className="font-mono text-[12px] text-ink-300">{item.name}</span>
+                <span className="text-[12px] text-ink-500">{item.note}</span>
+              </li>
+            ))}
+          </ol>
+        </section>
 
-        <p className="mt-6 text-center text-xs text-slate-500">
-          Auron runs as a single-user deployment. There is no registration.
-        </p>
+        {/* Right: sign in. A rule, not a card. */}
+        <section className="lg:border-l lg:border-ink-800 lg:pl-14">
+          <h2 className="label-micro">Sign in</h2>
+
+          <form onSubmit={handleSubmit} className="mt-6 space-y-6">
+            <div>
+              <label htmlFor="email" className="label-micro">
+                Email
+              </label>
+              <input
+                id="email"
+                type="email"
+                autoComplete="username"
+                required
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                className="field mt-2"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="password" className="label-micro">
+                Password
+              </label>
+              <input
+                id="password"
+                type="password"
+                autoComplete="current-password"
+                required
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                className="field mt-2"
+              />
+            </div>
+
+            {error !== null && (
+              <p
+                role="alert"
+                className="border-l-2 border-rust bg-rust/5 py-1.5 pl-3 text-[12px] text-rust"
+              >
+                {error}
+              </p>
+            )}
+
+            <button type="submit" disabled={submitting} className="btn btn-primary w-full justify-center">
+              {submitting ? 'Signing in…' : 'Sign in'}
+            </button>
+          </form>
+
+          <p className="mt-8 border-t border-ink-800 pt-4 text-[11px] leading-relaxed text-ink-600">
+            Single-user deployment. There is no registration endpoint, and no account can be
+            created from this screen.
+          </p>
+        </section>
       </div>
     </main>
   )

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 
 import httpx
 import pytest
@@ -11,11 +12,13 @@ from pydantic import BaseModel
 from app.providers.base import ErrorClass, ProviderError
 from app.providers.ollama import OllamaProvider
 
+CONFIG_ID = uuid.uuid4()
+
 
 def build(handler, **kwargs) -> OllamaProvider:
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     return OllamaProvider(
-        config_id=3,
+        config_id=CONFIG_ID,
         model_name="llama3.2",
         host="http://localhost:11434/",
         http_client=client,

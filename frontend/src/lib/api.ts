@@ -92,6 +92,7 @@ export class ApiError extends Error {
 interface RequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'
   body?: unknown
+  headers?: Record<string, string>
 }
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -101,8 +102,12 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     credentials: 'include',
   }
 
+  if (options.headers !== undefined) {
+    init.headers = { ...options.headers }
+  }
+
   if (options.body !== undefined) {
-    init.headers = { 'Content-Type': 'application/json' }
+    init.headers = { ...(init.headers as Record<string, string>), 'Content-Type': 'application/json' }
     init.body = JSON.stringify(options.body)
   }
 
@@ -140,6 +145,134 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   return payload as T
 }
 
+export type RunStatus =
+  | 'draft'
+  | 'queued'
+  | 'planning'
+  | 'researching'
+  | 'analyzing'
+  | 'writing'
+  | 'fact_checking'
+  | 'reviewing'
+  | 'awaiting_approval'
+  | 'completed'
+  | 'completed_with_findings'
+  | 'failed'
+  | 'cancelled'
+
+export interface Workflow {
+  id: string
+  title: string
+  objective: string
+  instructions: string | null
+  status: RunStatus
+  primary_provider_id: string | null
+  fallback_provider_id: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface WorkflowRunSummary {
+  id: string
+  workflow_id: string
+  run_number: number
+  trigger: string
+  status: RunStatus
+  budgets_json: Record<string, number>
+  fallback_used: boolean
+  tokens_in: number
+  tokens_out: number
+  error_code: string | null
+  error_message: string | null
+  created_at: string
+  started_at: string | null
+  completed_at: string | null
+  /** Set when cancellation was requested; the run may still finish normally. */
+  cancel_requested_at: string | null
+}
+
+/**
+ * One frame of the run's event stream (`agent_events`).
+ *
+ * `data` carries the event-specific fields: `step_key`, `model`, `provider`,
+ * `source_count`, `query`, `results`, `error_code`, `status`. It stays a loose record
+ * rather than a discriminated union because the renderer treats unknown metadata as
+ * "nothing to show", and a new backend field should not need a frontend change to appear.
+ */
+export interface RunEvent {
+  id: number
+  type: string
+  message: string | null
+  step_id: string | null
+  created_at: string
+  data: Record<string, unknown>
+}
+
+export interface WorkflowStep {
+  id: string
+  step_key: string
+  agent_name: string
+  agent_version: string
+  status: string
+  attempt: number
+  provider_config_id: string | null
+  provider_type: string | null
+  model_name: string | null
+  tokens_in: number
+  tokens_out: number
+  latency_ms: number
+  fallback_triggered: boolean
+  fallback_reason: string | null
+  error_code: string | null
+  error_message: string | null
+  started_at: string | null
+  completed_at: string | null
+  output_json: Record<string, unknown> | null
+}
+
+export interface WorkflowSource {
+  source_id: string
+  title: string
+  url: string
+  content_hash: string
+  source_metadata_json: Record<string, unknown>
+  retrieved_at: string
+}
+
+/** A run as it appears in the history list (plan 9.6). */
+export interface RunHistoryItem extends WorkflowRunSummary {
+  workflow_title: string
+  provider_type: string | null
+  model_name: string | null
+}
+
+export interface RunHistory {
+  items: RunHistoryItem[]
+  next_cursor: string | null
+}
+
+export interface RunDetail extends WorkflowRunSummary {
+  plan_json: Record<string, unknown> | null
+  final_output: string | null
+  steps: WorkflowStep[]
+  sources: WorkflowSource[]
+}
+
+export interface WorkflowDetail extends Workflow {
+  runs: WorkflowRunSummary[]
+}
+
+export interface WorkflowList {
+  items: Workflow[]
+  next_cursor: string | null
+}
+
+export interface WorkflowCreateInput {
+  title: string
+  objective: string
+  instructions?: string | null
+}
+
 export const api = {
   health: () => request<Health>('/api/health'),
 
@@ -165,4 +298,41 @@ export const api = {
     request<ProviderTestResult>(`/api/providers/${id}/test`, { method: 'POST' }),
 
   listProviderModels: (id: string) => request<string[]>(`/api/providers/${id}/models`),
+
+  listWorkflows: () => request<WorkflowList>('/api/workflows'),
+
+  createWorkflow: (input: WorkflowCreateInput) =>
+    request<Workflow>('/api/workflows', { method: 'POST', body: input }),
+
+  getWorkflow: (id: string) => request<WorkflowDetail>(`/api/workflows/${id}`),
+
+  // The idempotency key is generated per click, so a double-click returns the first
+  // run instead of spending the budget twice (plan 11.1).
+  startRun: (id: string, idempotencyKey: string) =>
+    request<{ run: WorkflowRunSummary; created: boolean }>(`/api/workflows/${id}/run`, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': idempotencyKey },
+    }),
+
+  getRun: (id: string) => request<RunDetail>(`/api/runs/${id}`),
+
+  /** Run history across workflows, newest first. */
+  listRuns: (limit = 5) => request<RunHistory>(`/api/runs?limit=${limit}`),
+
+  /** Event history without the stream: the same rows, for a page that is not live. */
+  getRunEvents: (id: string, after = 0) =>
+    request<RunEvent[]>(`/api/runs/${id}/events/replay?after=${after}`),
+
+  /**
+   * Export URLs are plain links, not fetches: the browser already holds the session
+   * cookie, so a download needs no JavaScript and no blob juggling.
+   */
+  exportUrl: (id: string, format: 'md' | 'json') =>
+    `/api/runs/${id}/export?format=${format}`,
+
+  cancelRun: (id: string) =>
+    request<{ run: WorkflowRunSummary; cancellation_requested: boolean }>(
+      `/api/runs/${id}/cancel`,
+      { method: 'POST' },
+    ),
 }

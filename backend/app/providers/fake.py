@@ -8,6 +8,7 @@ a fallback test that needs a genuine outage is a fallback test nobody runs.
 from __future__ import annotations
 
 import json
+import uuid
 from collections.abc import Sequence
 from typing import Any
 
@@ -32,7 +33,7 @@ class FakeProvider:
     def __init__(
         self,
         *,
-        config_id: int = 0,
+        config_id: uuid.UUID | None = None,
         provider_type: ProviderType = "openai",
         model_name: str = "fake-model",
         responses: list[str] | None = None,

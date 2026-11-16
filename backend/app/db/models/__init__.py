@@ -2,5 +2,20 @@
 
 from app.db.models.provider_config import ProviderConfig
 from app.db.models.user import User
+from app.db.models.workflow import (
+    AgentEvent,
+    Workflow,
+    WorkflowRun,
+    WorkflowSource,
+    WorkflowStep,
+)
 
-__all__ = ["ProviderConfig", "User"]
+__all__ = [
+    "AgentEvent",
+    "ProviderConfig",
+    "User",
+    "Workflow",
+    "WorkflowRun",
+    "WorkflowSource",
+    "WorkflowStep",
+]
