@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 
 import { describeError, useAuth } from '../features/auth/AuthContext'
 import { api } from '../lib/api'
-import type { Health } from '../lib/api'
+import type { Health, ProviderConfig, Workflow } from '../lib/api'
 
 function statusOf(health: Health | null): { label: string; glyph: string; tone: string } {
   if (health === null) {
@@ -12,6 +12,14 @@ function statusOf(health: Health | null): { label: string; glyph: string; tone: 
     return { label: 'healthy', glyph: 'glyph-ok', tone: 'text-moss' }
   }
   return { label: 'degraded', glyph: 'glyph-warn', tone: 'text-ochre' }
+}
+
+function glyphFor(status: string): { glyph: string; tone: string } {
+  if (status === 'completed') return { glyph: 'glyph-ok', tone: 'text-moss' }
+  if (status === 'completed_with_findings') return { glyph: 'glyph-warn', tone: 'text-ochre' }
+  if (status === 'failed') return { glyph: 'glyph-bad', tone: 'text-rust' }
+  if (status === 'cancelled' || status === 'draft') return { glyph: 'glyph-idle', tone: 'text-ink-500' }
+  return { glyph: 'glyph-warn', tone: 'text-ochre' }
 }
 
 function StatCell({
@@ -43,10 +51,121 @@ function StatCell({
   )
 }
 
-export function DashboardPage({ onManageProviders }: { onManageProviders: () => void }) {
+function NewWorkflowForm({
+  onCreated,
+  onCancel,
+}: {
+  onCreated: (workflow: Workflow) => void
+  onCancel: () => void
+}) {
+  const [title, setTitle] = useState('')
+  const [objective, setObjective] = useState('')
+  const [instructions, setInstructions] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault()
+    setSubmitting(true)
+    setError(null)
+    try {
+      const workflow = await api.createWorkflow({
+        title: title.trim(),
+        objective: objective.trim(),
+        instructions: instructions.trim() === '' ? null : instructions.trim(),
+      })
+      onCreated(workflow)
+    } catch (caught) {
+      setError(describeError(caught))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <form onSubmit={(event) => void submit(event)} className="border border-ink-800 p-5">
+      <div className="grid gap-5 sm:grid-cols-2">
+        <div>
+          <label htmlFor="workflow-title" className="label-micro">
+            Title
+          </label>
+          <input
+            id="workflow-title"
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+            required
+            maxLength={200}
+            placeholder="Nitrate in Riverdale's water"
+            className="field"
+          />
+        </div>
+        <div>
+          <label htmlFor="workflow-instructions" className="label-micro">
+            Instructions (optional)
+          </label>
+          <input
+            id="workflow-instructions"
+            value={instructions}
+            onChange={(event) => setInstructions(event.target.value)}
+            placeholder="Audience, length, tone, format"
+            className="field"
+          />
+        </div>
+      </div>
+
+      <div className="mt-5">
+        <label htmlFor="workflow-objective" className="label-micro">
+          Objective
+        </label>
+        <textarea
+          id="workflow-objective"
+          value={objective}
+          onChange={(event) => setObjective(event.target.value)}
+          required
+          minLength={10}
+          rows={3}
+          placeholder="Explain nitrate levels in Riverdale's water supply and what drives them."
+          className="field resize-y"
+        />
+        <p className="mt-1 text-[11px] text-ink-600">
+          State what should exist when the run finishes. The orchestrator plans from this.
+        </p>
+      </div>
+
+      {error !== null && (
+        <p
+          role="alert"
+          className="mt-4 border-l-2 border-rust bg-rust/5 py-1.5 pl-3 text-[12px] text-rust"
+        >
+          {error}
+        </p>
+      )}
+
+      <div className="mt-5 flex flex-col gap-3 border-t border-ink-800 pt-4 sm:flex-row sm:items-center">
+        <button type="submit" disabled={submitting} className="btn btn-primary">
+          {submitting ? 'Creating…' : 'Create workflow'}
+        </button>
+        <button type="button" onClick={onCancel} className="btn">
+          Cancel
+        </button>
+      </div>
+    </form>
+  )
+}
+
+export function DashboardPage({
+  onManageProviders,
+  onOpenWorkflow,
+}: {
+  onManageProviders: () => void
+  onOpenWorkflow: (id: string) => void
+}) {
   const { user } = useAuth()
   const [health, setHealth] = useState<Health | null>(null)
   const [healthError, setHealthError] = useState<string | null>(null)
+  const [workflows, setWorkflows] = useState<Workflow[] | null>(null)
+  const [providers, setProviders] = useState<ProviderConfig[] | null>(null)
+  const [formOpen, setFormOpen] = useState(false)
 
   const refreshHealth = useCallback(async () => {
     setHealthError(null)
@@ -58,12 +177,27 @@ export function DashboardPage({ onManageProviders }: { onManageProviders: () => 
     }
   }, [])
 
+  const refreshWorkflows = useCallback(async () => {
+    try {
+      const page = await api.listWorkflows()
+      setWorkflows(page.items)
+    } catch {
+      setWorkflows([])
+    }
+  }, [])
+
   useEffect(() => {
     void refreshHealth()
-  }, [refreshHealth])
+    void refreshWorkflows()
+    void api
+      .listProviders()
+      .then(setProviders)
+      .catch(() => setProviders([]))
+  }, [refreshHealth, refreshWorkflows])
 
   const status = statusOf(health)
   const database = health?.checks.database
+  const defaultProvider = providers?.find((provider) => provider.is_default) ?? providers?.[0]
 
   return (
     <div className="space-y-10">
@@ -122,15 +256,32 @@ export function DashboardPage({ onManageProviders }: { onManageProviders: () => 
             <h2 id="workflows-heading" className="label-micro">
               Recent workflows
             </h2>
-            <button type="button" disabled className="btn-quiet">
+            <button
+              type="button"
+              onClick={() => setFormOpen((open) => !open)}
+              disabled={formOpen}
+              className="btn-quiet"
+            >
               New workflow
             </button>
           </div>
 
+          {formOpen && (
+            <div className="mt-2">
+              <NewWorkflowForm
+                onCreated={(workflow) => {
+                  setFormOpen(false)
+                  onOpenWorkflow(workflow.id)
+                }}
+                onCancel={() => setFormOpen(false)}
+              />
+            </div>
+          )}
+
           <table className="mt-2 w-full border-collapse text-left">
             <thead>
               <tr className="border-y border-ink-800">
-                {['Title', 'Created', 'Status', 'Duration'].map((heading) => (
+                {['Title', 'Created', 'Status'].map((heading) => (
                   <th
                     key={heading}
                     scope="col"
@@ -142,11 +293,44 @@ export function DashboardPage({ onManageProviders }: { onManageProviders: () => 
               </tr>
             </thead>
             <tbody>
-              <tr>
-                <td colSpan={4} className="py-8 text-[13px] text-ink-500">
-                  No workflows yet. Task creation arrives with the orchestration engine.
-                </td>
-              </tr>
+              {(workflows ?? []).map((workflow) => {
+                const tone = glyphFor(workflow.status)
+                return (
+                  <tr key={workflow.id} className="border-b border-ink-800">
+                    <td className="py-2.5 pr-4">
+                      <button
+                        type="button"
+                        onClick={() => onOpenWorkflow(workflow.id)}
+                        className="cursor-pointer text-left text-[13px] text-ink-200 underline-offset-4 hover:text-bone hover:underline"
+                      >
+                        {workflow.title}
+                      </button>
+                    </td>
+                    <td className="py-2.5 pr-4 font-mono text-[11px] text-ink-500">
+                      {new Date(workflow.created_at).toLocaleDateString(undefined, {
+                        month: 'short',
+                        day: 'numeric',
+                      })}
+                    </td>
+                    <td className="py-2.5 pr-0">
+                      <span className="flex items-center gap-2">
+                        <span className={`glyph ${tone.glyph}`} aria-hidden="true" />
+                        <span className={`font-mono text-[11px] ${tone.tone}`}>
+                          {workflow.status.replace(/_/g, ' ')}
+                        </span>
+                      </span>
+                    </td>
+                  </tr>
+                )
+              })}
+              {workflows !== null && workflows.length === 0 && !formOpen && (
+                <tr>
+                  <td colSpan={3} className="py-8 text-[13px] text-ink-500">
+                    No workflows yet. Create one to plan a task, retrieve sources, and write a
+                    draft.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </section>
@@ -156,13 +340,32 @@ export function DashboardPage({ onManageProviders }: { onManageProviders: () => 
             Providers
           </h2>
           <div className="mt-2 border-t border-ink-800 pt-4">
-            <p className="text-[13px] leading-relaxed text-ink-400">
-              No provider is configured yet. Auron needs an OpenAI-compatible endpoint or a
-              local Ollama runtime before a workflow can run.
-            </p>
-            <button type="button" onClick={onManageProviders} className="btn mt-4">
-              Add provider
-            </button>
+            {defaultProvider === undefined ? (
+              <>
+                <p className="text-[13px] leading-relaxed text-ink-400">
+                  No provider is configured yet. Auron needs an OpenAI-compatible endpoint or a
+                  local Ollama runtime before a workflow can run.
+                </p>
+                <button type="button" onClick={onManageProviders} className="btn mt-4">
+                  Add provider
+                </button>
+              </>
+            ) : (
+              <>
+                <p className="font-mono text-[13px] text-bone">{defaultProvider.display_name}</p>
+                <p className="mt-1 font-mono text-[11px] text-ink-500">
+                  {defaultProvider.provider_type} · {defaultProvider.model_name}
+                </p>
+                <p className="mt-2 text-[12px] leading-relaxed text-ink-500">
+                  {defaultProvider.fallback_eligible
+                    ? 'Verified for structured output, so it can serve as a fallback.'
+                    : 'Not verified as fallback eligible.'}
+                </p>
+                <button type="button" onClick={onManageProviders} className="btn mt-4">
+                  Manage providers
+                </button>
+              </>
+            )}
           </div>
         </section>
       </div>

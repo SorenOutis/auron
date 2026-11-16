@@ -14,6 +14,8 @@ vi.mock('./lib/api', async () => {
       login: vi.fn(),
       logout: vi.fn(),
       health: vi.fn(),
+      listWorkflows: vi.fn(),
+      listProviders: vi.fn(),
     },
   }
 })
@@ -36,6 +38,9 @@ const USER = { id: 'u1', name: 'Administrator', email: 'admin@auron.local' }
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // The dashboard asks for both lists on mount; default to the honest empty state.
+  mockedApi.listWorkflows.mockResolvedValue({ items: [], next_cursor: null })
+  mockedApi.listProviders.mockResolvedValue([])
 })
 
 describe('App routing', () => {
@@ -100,6 +105,8 @@ describe('DashboardPage', () => {
     render(<App />)
 
     expect(await screen.findByText(/No provider is configured yet/)).toBeTruthy()
-    expect(screen.getByText(/No workflows yet/)).toBeTruthy()
+    // The workflows section loads asynchronously, so it is awaited rather than read
+    // synchronously — an empty list must still say so instead of rendering blank.
+    expect(await screen.findByText(/No workflows yet/)).toBeTruthy()
   })
 })

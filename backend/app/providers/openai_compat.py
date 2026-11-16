@@ -9,6 +9,7 @@ INVALID_CONFIG and the schema-repair path in the agent layer takes over.
 from __future__ import annotations
 
 import time
+import uuid
 from collections.abc import Sequence
 
 import httpx
@@ -35,7 +36,7 @@ class OpenAICompatibleProvider:
     def __init__(
         self,
         *,
-        config_id: int,
+        config_id: uuid.UUID | None,
         base_url: str,
         model_name: str,
         api_key: str | None = None,

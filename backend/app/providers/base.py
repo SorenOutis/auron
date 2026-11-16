@@ -12,6 +12,7 @@ try Ollama" is how a bad API key silently becomes a 40-minute local inference ru
 from __future__ import annotations
 
 import json
+import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -56,7 +57,9 @@ class UsageInfo(BaseModel):
 
 class ModelResponse(BaseModel):
     text: str
-    provider_config_id: int
+    #: The provider row that answered. A UUID because provider_configs.id is one — this
+    #: used to be an int placeholder, which silently dropped attribution on every step.
+    provider_config_id: uuid.UUID | None
     provider_type: ProviderType
     model_name: str
     usage: UsageInfo | None = None
@@ -192,7 +195,7 @@ class StructuredOutputProbe(BaseModel):
 class ModelProvider(Protocol):
     provider_type: ProviderType
     model_name: str
-    config_id: int
+    config_id: uuid.UUID | None
     structured_output_verified: bool
 
     async def complete(

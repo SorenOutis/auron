@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 
 import httpx
 import pytest
@@ -11,13 +12,15 @@ from pydantic import BaseModel
 from app.providers.base import ErrorClass, ProviderError
 from app.providers.openai_compat import OpenAICompatibleProvider
 
+CONFIG_ID = uuid.uuid4()
+
 API_KEY = "sk-placeholder-test-key"
 
 
 def build(handler, **kwargs) -> OpenAICompatibleProvider:
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     return OpenAICompatibleProvider(
-        config_id=7,
+        config_id=CONFIG_ID,
         base_url="https://api.example.com/v1/",
         model_name="gpt-x",
         api_key=API_KEY,
@@ -55,7 +58,7 @@ async def test_successful_completion_maps_response_fields():
 
     assert response.text == "the answer"
     assert response.provider_type == "openai"
-    assert response.provider_config_id == 7
+    assert response.provider_config_id == CONFIG_ID
     assert response.model_name == "gpt-x-2024-01"
     assert response.usage is not None
     assert response.usage.tokens_in == 11

@@ -8,6 +8,8 @@ stays fully offline. Run them explicitly with:
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
@@ -63,11 +65,27 @@ async def test_models_match_the_migrated_database(live_engine):
     assert differences == [], f"schema drift between models and database: {differences}"
 
 
+def _expected_head() -> str:
+    """Read the head from the migration scripts instead of hardcoding it.
+
+    A literal here fails every time a revision is added, which trains people to bump the
+    constant without reading the test. Deriving it means the assertion keeps checking the
+    thing that matters: the database is at the newest revision.
+    """
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    backend = Path(__file__).resolve().parents[2]
+    config = Config(str(backend / "alembic.ini"))
+    config.set_main_option("script_location", str(backend / "alembic"))
+    return ScriptDirectory.from_config(config).get_current_head()
+
+
 async def test_migration_head_is_applied(live_engine):
     async with live_engine.connect() as connection:
         result = await connection.execute(text("SELECT version_num FROM alembic_version"))
 
-    assert result.scalar_one() == "0001_initial"
+    assert result.scalar_one() == _expected_head()
 
 
 async def test_single_user_invariant_holds(live_engine):
