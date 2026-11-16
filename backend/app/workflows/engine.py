@@ -1,0 +1,620 @@
+"""The workflow engine (plan 5.1, 5.7, 11.3, 12).
+
+A run is a compiled LangGraph over a fixed topology: orchestrator → research → writer,
+with conditional edges reserved for the optional nodes that arrive in Phase 5. The plan
+chooses which optional branches run; it cannot add nodes, reorder them, or change
+budgets, because those live in `budgets_json` and in this module.
+
+Three rules the engine enforces so prompts do not have to be trusted:
+
+- **Budgets are checked before work, not after it.** Step count, token ceiling, and
+  wallclock are gates at node boundaries.
+- **Cancellation is cooperative.** The flag is re-read from the database at every node
+  boundary, because a node in the middle of a provider call cannot be interrupted safely.
+- **One retry budget.** The resolver is built with zero internal retries inside a run, so
+  `max_step_retries` is the total number of attempts, not a multiplier of two retry
+  layers.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import logging
+import time
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any, TypedDict
+from urllib.parse import urlparse
+
+from langgraph.graph import END, START, StateGraph
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.agents import orchestrator, researcher, writer
+from app.agents.common import AgentError, AgentResult
+from app.core.errors import ErrorCode
+from app.core.redaction import redact
+from app.core.settings import Settings
+from app.db.models import Workflow, WorkflowRun, WorkflowSource, WorkflowStep
+from app.providers.base import ErrorClass, ProviderError
+from app.providers.resolver import ProviderResolver
+from app.schemas.agent import PLANNABLE_NODES, Plan, ResearchOutput
+from app.search.base import SearchProvider, SearchResult
+from app.workflows.states import TERMINAL_STATUSES, RunStatus, assert_transition, can_transition
+
+logger = logging.getLogger(__name__)
+
+#: Nodes this build can actually execute. A plan that selects an optional node outside
+#: this set is masked rather than allowed to route into a node that does not exist.
+IMPLEMENTED_NODES: frozenset[str] = frozenset()
+
+_AGENT_VERSIONS: dict[str, str] = {
+    "orchestrator": orchestrator.VERSION,
+    "researcher": researcher.VERSION,
+    "writer": writer.VERSION,
+}
+
+_PROVIDER_ERROR_CODES: dict[ErrorClass, ErrorCode] = {
+    ErrorClass.CONNECTION: ErrorCode.PROVIDER_CONNECTION,
+    ErrorClass.AUTH: ErrorCode.PROVIDER_AUTH,
+    ErrorClass.INVALID_CONFIG: ErrorCode.PROVIDER_INVALID_CONFIG,
+    ErrorClass.RATE_LIMIT: ErrorCode.PROVIDER_RATE_LIMIT,
+    ErrorClass.QUOTA: ErrorCode.PROVIDER_QUOTA,
+    ErrorClass.SCHEMA_VALIDATION: ErrorCode.SCHEMA_VALIDATION,
+    ErrorClass.CONTENT_FILTER: ErrorCode.CONTENT_FILTER,
+    ErrorClass.UNKNOWN: ErrorCode.PROVIDER_CONNECTION,
+}
+
+
+class EngineError(Exception):
+    def __init__(self, error_code: ErrorCode, message: str) -> None:
+        super().__init__(message)
+        self.error_code = error_code
+        self.message = message
+
+
+class RunCancelled(EngineError):
+    def __init__(self, message: str = "run cancelled at a node boundary") -> None:
+        super().__init__(ErrorCode.CANCELLED, message)
+
+
+@dataclass(frozen=True)
+class Budgets:
+    """Effective limits, captured in `workflow_runs.budgets_json` at start (plan 5.7)."""
+
+    max_steps: int = 12
+    max_revision_rounds: int = 2
+    max_step_retries: int = 2
+    max_tokens_per_workflow: int = 200_000
+    max_wallclock_seconds: int = 900
+    max_sources_per_run: int = 10
+    max_tokens_per_call: int = 2048
+
+    @classmethod
+    def from_settings(cls, settings: Settings, overrides: dict[str, Any] | None = None) -> Budgets:
+        defaults = cls(
+            max_steps=settings.max_steps,
+            max_revision_rounds=settings.max_revision_rounds,
+            max_step_retries=settings.max_step_retries,
+            max_tokens_per_workflow=settings.max_tokens_per_workflow,
+            max_wallclock_seconds=settings.max_wallclock_seconds,
+            max_sources_per_run=settings.max_sources_per_run,
+            max_tokens_per_call=settings.model_max_tokens,
+        )
+        if not overrides:
+            return defaults
+        allowed = {field: getattr(defaults, field) for field in defaults.__dataclass_fields__}
+        merged = {**allowed}
+        for key, value in overrides.items():
+            if key in merged and isinstance(value, int) and value > 0:
+                merged[key] = value
+        return cls(**merged)
+
+    def as_dict(self) -> dict[str, int]:
+        return {field: getattr(self, field) for field in self.__dataclass_fields__}
+
+
+class GraphState(TypedDict, total=False):
+    plan: Plan
+    research: ResearchOutput
+    sources: list[SearchResult]
+    warnings: list[str]
+
+
+class WorkflowEngine:
+    """Executes one run. Construction is cheap; `execute()` does the work."""
+
+    def __init__(
+        self,
+        session: AsyncSession,
+        *,
+        run: WorkflowRun,
+        workflow: Workflow,
+        budgets: Budgets,
+        resolver: ProviderResolver,
+        search: SearchProvider | None,
+        settings: Settings,
+        search_unavailable_reason: str | None = None,
+    ) -> None:
+        self.session = session
+        self.run = run
+        self.workflow = workflow
+        self.budgets = budgets
+        self.resolver = resolver
+        self.search = search
+        #: Kept so the run record can say *why* there is no search backend (a missing
+        #: TAVILY_API_KEY is actionable; "no search provider" is not).
+        self.search_unavailable_reason = search_unavailable_reason
+        self.settings = settings
+
+        self.plan: Plan | None = None
+        self.steps_run = 0
+        self.tokens_in = 0
+        self.tokens_out = 0
+        self.fallback_used = False
+        self.warnings: list[str] = []
+        self._clock_start = 0.0
+
+    # --- public ---------------------------------------------------------------
+
+    async def execute(self) -> None:
+        self._clock_start = time.monotonic()
+        self.run.started_at = datetime.now(UTC)
+        await self.session.commit()
+
+        try:
+            graph = self._build_graph()
+            await graph.ainvoke({"warnings": []})
+        except RunCancelled as exc:
+            await self._finish(RunStatus.CANCELLED, exc.error_code, exc.message)
+        except AgentError as exc:
+            await self._finish(RunStatus.FAILED, exc.error_code, exc.message)
+        except ProviderError as exc:
+            await self._finish(
+                RunStatus.FAILED, _PROVIDER_ERROR_CODES[exc.error_class], str(exc)
+            )
+        except EngineError as exc:
+            await self._finish(RunStatus.FAILED, exc.error_code, exc.message)
+        except asyncio.CancelledError:
+            # The process is going down mid-run. Record it honestly; startup recovery
+            # will catch anything that never made it to a terminal state.
+            await self._finish(RunStatus.CANCELLED, ErrorCode.CANCELLED, "run interrupted")
+            raise
+        except Exception as exc:  # noqa: BLE001 - a run must always reach a terminal state
+            logger.exception("run %s failed unexpectedly", self.run.id)
+            await self._finish(
+                RunStatus.FAILED, ErrorCode.INTERNAL, f"{type(exc).__name__}: {exc}"
+            )
+        else:
+            await self._finish(RunStatus.COMPLETED, None, None)
+
+    # --- graph ----------------------------------------------------------------
+
+    def _build_graph(self):
+        builder = StateGraph(GraphState)
+        builder.add_node("orchestrator", self._orchestrator_node)
+        builder.add_node("research", self._research_node)
+        builder.add_node("writer", self._writer_node)
+
+        builder.add_edge(START, "orchestrator")
+        # Conditional rather than fixed: when the optional nodes land in Phase 5 they
+        # are added above and this routing reads the plan. Today both paths lead to
+        # research, and `_mask_plan` has already forced the branches off.
+        builder.add_conditional_edges(
+            "orchestrator", self._next_after_plan, {"research": "research"}
+        )
+        builder.add_edge("research", "writer")
+        builder.add_edge("writer", END)
+        return builder.compile()
+
+    def _next_after_plan(self, state: GraphState) -> str:
+        plan = state.get("plan")
+        if plan is not None and "analysis" in IMPLEMENTED_NODES and plan.include_analysis:
+            return "analysis"
+        return "research"
+
+    # --- nodes ----------------------------------------------------------------
+
+    async def _orchestrator_node(self, state: GraphState) -> GraphState:
+        await self._gate("orchestrator")
+        await self._enter(RunStatus.PLANNING)
+
+        step = await self._begin_step(
+            "orchestrator",
+            "orchestrator",
+            {
+                "objective": self.workflow.objective,
+                "instructions": self.workflow.instructions,
+                "max_revision_rounds": self.budgets.max_revision_rounds,
+            },
+        )
+        try:
+            result = await self._with_retries(
+                step,
+                lambda: orchestrator.plan_workflow(
+                    self.resolver,
+                    objective=self.workflow.objective,
+                    instructions=self.workflow.instructions,
+                    revision_round_limit=self.budgets.max_revision_rounds,
+                    max_tokens=self.budgets.max_tokens_per_call,
+                ),
+            )
+        except Exception as exc:
+            await self._fail_step(step, exc)
+            raise
+
+        plan = result.output
+        assert isinstance(plan, Plan)
+        plan, masking_warnings = self._mask_plan(plan)
+        self.plan = plan
+        self.run.plan_json = plan.model_dump()
+        self.warnings = [*self.warnings, *masking_warnings]
+
+        await self._complete_step(
+            step,
+            result,
+            {
+                "plan": plan.model_dump(),
+                "warnings": [*result.warnings, *masking_warnings],
+                "implemented_nodes": sorted(IMPLEMENTED_NODES),
+            },
+        )
+        await self.session.commit()
+        return {"plan": plan}
+
+    async def _research_node(self, state: GraphState) -> GraphState:
+        await self._gate("research")
+        await self._enter(RunStatus.RESEARCHING)
+
+        plan = state.get("plan") or self.plan
+        assert plan is not None
+
+        step = await self._begin_step(
+            "research",
+            "researcher",
+            {"objective": self.workflow.objective, "plan": plan.model_dump()},
+        )
+        try:
+            if self.search is None:
+                # Raised inside the step block on purpose: a missing search backend is a
+                # failed research step, and the run record should point at the step that
+                # failed rather than showing a run that died with no explanation.
+                raise EngineError(
+                    ErrorCode.SEARCH_UNAVAILABLE,
+                    "this run cannot retrieve sources: "
+                    + (self.search_unavailable_reason or "no search provider is configured"),
+                )
+            result = await self._with_retries(
+                step,
+                lambda: researcher.research(
+                    self.resolver,
+                    self.search,
+                    objective=self.workflow.objective,
+                    plan=plan,
+                    max_sources=self.budgets.max_sources_per_run,
+                    max_tokens=self.budgets.max_tokens_per_call,
+                ),
+            )
+        except Exception as exc:
+            await self._fail_step(step, exc)
+            raise
+
+        await self._persist_sources(step, result.sources)
+
+        output = result.output
+        assert isinstance(output, ResearchOutput)
+        self.warnings = [*self.warnings, *result.warnings]
+        await self._complete_step(
+            step,
+            result,
+            {
+                "research": output.model_dump(),
+                "queries": result.queries,
+                "source_ids": [source.source_id for source in result.sources],
+                "warnings": result.warnings,
+            },
+        )
+        await self.session.commit()
+        return {"research": output, "sources": result.sources}
+
+    async def _writer_node(self, state: GraphState) -> GraphState:
+        await self._gate("writer")
+        await self._enter(RunStatus.WRITING)
+
+        plan = state.get("plan") or self.plan
+        research_output = state.get("research")
+        sources = state.get("sources") or []
+        assert plan is not None and research_output is not None
+
+        step = await self._begin_step(
+            "writer.r0",
+            "writer",
+            {
+                "objective": self.workflow.objective,
+                "plan": plan.model_dump(),
+                "source_ids": [source.source_id for source in sources],
+            },
+        )
+        try:
+            result = await self._with_retries(
+                step,
+                lambda: writer.write_draft(
+                    self.resolver,
+                    objective=self.workflow.objective,
+                    instructions=self.workflow.instructions,
+                    plan=plan,
+                    research_output=research_output,
+                    sources=sources,
+                    max_tokens=self.budgets.max_tokens_per_call,
+                ),
+            )
+        except Exception as exc:
+            await self._fail_step(step, exc)
+            raise
+
+        markdown = getattr(result.output, "markdown", "")
+        self.run.final_output = markdown
+        self.warnings = [*self.warnings, *result.warnings]
+
+        citation_report = result.citation_report
+        await self._complete_step(
+            step,
+            result,
+            {
+                "title": getattr(result.output, "title", ""),
+                "markdown": markdown,
+                "warnings": result.warnings,
+                "citations": (
+                    citation_report.model_dump() if citation_report is not None else None
+                ),
+            },
+        )
+        await self.session.commit()
+        return {}
+
+    # --- budget, cancellation, state -----------------------------------------
+
+    async def _gate(self, step_key: str) -> None:
+        """Everything that can stop a run before a node starts doing work."""
+        await self._check_cancelled()
+
+        self.steps_run += 1
+        if self.steps_run > self.budgets.max_steps:
+            raise EngineError(
+                ErrorCode.STEP_BUDGET_EXCEEDED,
+                f"run exceeded its budget of {self.budgets.max_steps} steps "
+                f"before starting {step_key!r}",
+            )
+
+        if self.tokens_out >= self.budgets.max_tokens_per_workflow:
+            raise EngineError(
+                ErrorCode.BUDGET_EXCEEDED,
+                f"run reached its ceiling of {self.budgets.max_tokens_per_workflow} "
+                "output tokens",
+            )
+
+        elapsed = time.monotonic() - self._clock_start
+        if elapsed > self.budgets.max_wallclock_seconds:
+            raise EngineError(
+                ErrorCode.TIMEOUT,
+                f"run exceeded its wallclock budget of "
+                f"{self.budgets.max_wallclock_seconds}s before starting {step_key!r}",
+            )
+
+    def _mask_plan(self, plan: Plan) -> tuple[Plan, list[str]]:
+        """Turn off optional branches this build cannot execute.
+
+        The plan schema is the same one Phase 5 will use, so a plan produced today may
+        legitimately select analysis or review. Rather than letting it route into a node
+        that does not exist, the branch is switched off and the run says so.
+        """
+        updates: dict[str, bool] = {}
+        skipped: list[str] = []
+        for node in PLANNABLE_NODES:
+            flag = f"include_{node}"
+            if getattr(plan, flag) and node not in IMPLEMENTED_NODES:
+                updates[flag] = False
+                skipped.append(node)
+        if not updates:
+            return plan, []
+        # One line naming every skipped branch: three near-identical warnings read as
+        # noise, and the point is the same.
+        return plan.model_copy(update=updates), [
+            "the plan selected "
+            + ", ".join(skipped)
+            + ", which this build does not implement yet; skipped"
+        ]
+
+    async def _check_cancelled(self) -> None:
+        await self.session.refresh(self.run)
+        if self.run.cancel_requested_at is not None:
+            raise RunCancelled()
+
+    async def _enter(self, target: RunStatus) -> None:
+        current = RunStatus(self.run.status)
+        assert_transition(current, target)
+        self.run.status = target.value
+        self.workflow.status = target.value
+        await self.session.commit()
+
+    # --- step persistence -----------------------------------------------------
+
+    async def _begin_step(
+        self, step_key: str, agent_name: str, input_json: dict[str, Any]
+    ) -> WorkflowStep:
+        step = WorkflowStep(
+            run_id=self.run.id,
+            step_key=step_key,
+            agent_name=agent_name,
+            agent_version=_AGENT_VERSIONS[agent_name],
+            status="running",
+            attempt=1,
+            input_json=redact(input_json),
+            started_at=datetime.now(UTC),
+        )
+        self.session.add(step)
+        await self.session.commit()
+        await self.session.refresh(step)
+        return step
+
+    async def _complete_step(
+        self, step: WorkflowStep, result: AgentResult, output_json: dict[str, Any]
+    ) -> None:
+        step.status = "completed"
+        step.completed_at = datetime.now(UTC)
+        step.output_json = redact(output_json)
+        step.provider_config_id = result.provider_config_id
+        step.provider_type = result.provider_type
+        step.model_name = result.model_name
+        step.tokens_in = result.tokens_in
+        step.tokens_out = result.tokens_out
+        step.latency_ms = result.latency_ms
+        step.fallback_triggered = result.fallback_triggered
+        step.fallback_reason = result.fallback_reason
+        step.error_code = None
+        step.error_message = None
+
+        self.tokens_in += result.tokens_in
+        self.tokens_out += result.tokens_out
+        self.fallback_used = self.fallback_used or result.fallback_triggered
+
+        await self.session.commit()
+        if self.tokens_out > self.budgets.max_tokens_per_workflow:
+            # Raised after the step is persisted, so the ceiling is visible in the run
+            # record rather than only in a log line.
+            raise EngineError(
+                ErrorCode.BUDGET_EXCEEDED,
+                f"run passed its ceiling of {self.budgets.max_tokens_per_workflow} "
+                f"output tokens during {step.step_key!r}",
+            )
+
+    async def _fail_step(self, step: WorkflowStep, exc: Exception) -> None:
+        step.status = "failed"
+        step.completed_at = datetime.now(UTC)
+        if isinstance(exc, AgentError):
+            step.error_code = exc.error_code.value
+            step.error_message = exc.message
+            if exc.raw_output is not None:
+                # The raw reply is the only way to debug a schema failure afterwards
+                # (plan 12.3 step 5).
+                step.output_json = redact({"raw": exc.raw_output, "detail": exc.detail})
+        elif isinstance(exc, ProviderError):
+            step.error_code = _PROVIDER_ERROR_CODES[exc.error_class].value
+            step.error_message = str(exc)
+        elif isinstance(exc, EngineError):
+            step.error_code = exc.error_code.value
+            step.error_message = exc.message
+        else:
+            step.error_code = ErrorCode.INTERNAL.value
+            step.error_message = f"{type(exc).__name__}: {exc}"
+        await self.session.commit()
+
+    async def _with_retries(self, step: WorkflowStep, call):
+        """Retry transient failures on the same step row, never a new one.
+
+        `max_step_retries` is the total attempt budget because the resolver is built
+        with zero internal retries for runs. Two retry layers multiplied together is how
+        a "3 attempts" guarantee becomes 9 calls and an unexpected bill.
+        """
+        attempts = self.budgets.max_step_retries + 1
+        for attempt in range(1, attempts + 1):
+            step.attempt = attempt
+            try:
+                return await call()
+            except ProviderError as exc:
+                if not exc.retryable or attempt == attempts:
+                    raise
+                step.attempt = attempt + 1
+                await self.session.commit()
+                logger.info(
+                    "retrying step %s after %s (attempt %s/%s)",
+                    step.step_key,
+                    exc.error_class.value,
+                    attempt + 1,
+                    attempts,
+                )
+                await asyncio.sleep(0.25 * (2 ** (attempt - 1)))
+        raise EngineError(ErrorCode.INTERNAL, "retry loop produced no result")
+
+    async def _persist_sources(self, step: WorkflowStep, sources: list[SearchResult]) -> None:
+        for source in sources:
+            if source.source_id is None:  # pragma: no cover - assigned in researcher
+                continue
+            self.session.add(
+                WorkflowSource(
+                    run_id=self.run.id,
+                    workflow_step_id=step.id,
+                    source_id=source.source_id,
+                    title=source.title,
+                    url=source.url,
+                    content_hash=hashlib.sha256(source.content.encode("utf-8")).hexdigest(),
+                    source_metadata_json={
+                        "host": urlparse(source.url).netloc,
+                        "characters": len(source.content),
+                        "truncated": source.content_truncated,
+                        # A preview, not the whole page: enough for a human to see what
+                        # was read, without retaining third-party text indefinitely.
+                        "preview": source.content[:280],
+                        "retrieved_at": source.retrieved_at.isoformat(),
+                    },
+                    retrieved_at=source.retrieved_at,
+                )
+            )
+        await self.session.commit()
+
+    # --- completion -----------------------------------------------------------
+
+    async def _finish(
+        self, status: RunStatus, error_code: ErrorCode | None, message: str | None
+    ) -> None:
+        # Totals are recomputed from the step rows rather than trusted from counters,
+        # so a crash mid-step cannot leave a run claiming tokens it never spent.
+        totals = await self.session.execute(
+            select(
+                func.coalesce(func.sum(WorkflowStep.tokens_in), 0),
+                func.coalesce(func.sum(WorkflowStep.tokens_out), 0),
+            ).where(WorkflowStep.run_id == self.run.id)
+        )
+        tokens_in, tokens_out = totals.one()
+
+        self.run.tokens_in = int(tokens_in or 0)
+        self.run.tokens_out = int(tokens_out or 0)
+        self.run.fallback_used = bool(self.run.fallback_used or self.fallback_used)
+        self.run.completed_at = datetime.now(UTC)
+
+        current = RunStatus(self.run.status)
+        if current in TERMINAL_STATUSES:
+            logger.warning(
+                "run %s was already %s; terminal state left untouched", self.run.id, current
+            )
+            await self.session.commit()
+            return
+
+        if not can_transition(current, status):
+            # Every non-terminal state can reach `failed`, so this keeps the promise
+            # that a run never stays "running" forever without persisting an edge the
+            # state machine does not allow.
+            logger.warning(
+                "run %s could not move from %s to %s; recording failure",
+                self.run.id,
+                current,
+                status,
+            )
+            status = RunStatus.FAILED
+        assert_transition(current, status)
+
+        self.run.status = status.value
+        self.workflow.status = status.value
+        if error_code is not None:
+            self.run.error_code = error_code.value
+            self.run.error_message = message
+
+        await self.session.commit()
+        logger.info(
+            "run %s finished as %s (%s in / %s out tokens)",
+            self.run.id,
+            status.value,
+            self.run.tokens_in,
+            self.run.tokens_out,
+        )

@@ -6,17 +6,20 @@ import { AuthProvider, useAuth } from './features/auth/AuthContext'
 import { LoginPage } from './features/auth/LoginPage'
 import { DashboardPage } from './pages/DashboardPage'
 import { ProviderSettingsPage } from './pages/ProviderSettingsPage'
+import { WorkflowPage } from './pages/WorkflowPage'
 
 function Routes() {
   const { status } = useAuth()
   const [view, setView] = useState<View>('dashboard')
+  const [openWorkflowId, setOpenWorkflowId] = useState<string | null>(null)
 
-  // Two views, so navigation is state rather than a router. A router arrives with the
-  // workflow monitor and history pages, when there are URLs worth having.
+  // Three views, so navigation is still state rather than a router. The workflow detail
+  // page holds its own id, which is the point at which a router starts earning its keep
+  // — that arrives with the run monitor in Phase 4.
   if (status === 'loading') {
     return (
       <main className="flex min-h-full items-center justify-center">
-        <p className="text-sm text-slate-500">Loading…</p>
+        <p className="text-sm text-ink-500">Loading…</p>
       </main>
     )
   }
@@ -25,10 +28,24 @@ function Routes() {
     return <LoginPage />
   }
 
+  if (view === 'workflow' && openWorkflowId !== null) {
+    return (
+      <AppShell current={view} onNavigate={setView}>
+        <WorkflowPage key={openWorkflowId} workflowId={openWorkflowId} />
+      </AppShell>
+    )
+  }
+
   return (
     <AppShell current={view} onNavigate={setView}>
       {view === 'dashboard' ? (
-        <DashboardPage onManageProviders={() => setView('providers')} />
+        <DashboardPage
+          onManageProviders={() => setView('providers')}
+          onOpenWorkflow={(id) => {
+            setOpenWorkflowId(id)
+            setView('workflow')
+          }}
+        />
       ) : (
         <ProviderSettingsPage />
       )}

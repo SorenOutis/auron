@@ -17,12 +17,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app import __version__
-from app.api.routes import auth, health, providers
+from app.api.routes import auth, health, providers, workflows
 from app.core.errors import AuronError, ErrorCode
 from app.core.logging import configure_logging, set_request_id
 from app.core.settings import Settings, get_settings
 from app.db.seed import ensure_seed_user
 from app.db.session import dispose_engine, get_sessionmaker
+from app.services.workflows import recover_orphaned_runs
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +49,19 @@ def _serialize_validation_errors(exc: RequestValidationError) -> list[dict[str, 
     return serialized
 
 
+async def _recover_orphans() -> None:
+    """Fail runs that were in flight when the process last stopped (plan 11.4).
+
+    Skipped when the database is unreachable, which is the same case that skips seeding:
+    a development boot must still reach the point where the UI can say why.
+    """
+    try:
+        async with get_sessionmaker()() as session:
+            await recover_orphaned_runs(session)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Orphaned-run recovery skipped: %s", exc)
+
+
 async def _seed_account(settings: Settings) -> None:
     try:
         async with get_sessionmaker()() as session:
@@ -70,6 +84,7 @@ def create_app(settings: Settings | None = None, *, seed: bool = True) -> FastAP
         settings.validate_for_startup()
         if seed:
             await _seed_account(settings)
+            await _recover_orphans()
         yield
         await dispose_engine()
 
@@ -114,6 +129,7 @@ def create_app(settings: Settings | None = None, *, seed: bool = True) -> FastAP
     app.include_router(health.router)
     app.include_router(auth.router)
     app.include_router(providers.router)
+    app.include_router(workflows.router)
     return app
 
 
