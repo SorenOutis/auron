@@ -27,14 +27,16 @@ This repository is at the end of **Phase 0** with the core of **Phase 2** comple
 | Single-user auth (Argon2 + JWT cookie), seeded account | Done, 24 tests + live login verified |
 | Provider credential encryption (Fernet) | Done |
 | PostgreSQL 17 (native service, port 5432) | Running, migrations applied |
-| React 19 + TypeScript + Tailwind shell (login, dashboard) | Done, 10 component tests |
+| React 19 + TypeScript + Tailwind shell (login, dashboard) | Done, 18 component tests |
+| Provider settings API (CRUD, connection test, capability probe, rate limit) | Done, 19 integration tests |
+| Provider settings page | Done, 18 component tests |
 | Search tool (`SearchProvider`) | Not started — Phase 3 |
 | Workflow tables, runs, steps, events | Not started — Phase 3 |
 | LangGraph orchestration | Not started — Phase 3 |
 | Workflow monitor, history, results pages | Not started — Phase 4 |
 
-**Backend:** 114 offline tests + 3 live-database integration tests pass.
-**Frontend:** 10 component tests pass, TypeScript build clean.
+**Backend:** 130 offline tests + 19 live-database integration tests pass.
+**Frontend:** 18 component tests pass, TypeScript build clean.
 Neither suite touches the network.
 
 ## Prerequisites
@@ -78,9 +80,9 @@ password: auron-dev-password
 Tests:
 
 ```bash
-cd backend  && uv run pytest                # 114 tests, offline, no database required
-cd backend  && uv run pytest -m integration # 3 tests against the live PostgreSQL
-cd frontend && npm test                     # 10 component tests (vitest + jsdom)
+cd backend  && uv run pytest                # 130 tests, offline, no database required
+cd backend  && uv run pytest -m integration # 19 tests against the live PostgreSQL
+cd frontend && npm test                     # 18 component tests (vitest + jsdom)
 cd frontend && npm run build                # tsc -b + vite build
 cd backend  && uv run alembic upgrade head --sql   # render migrations without a database
 ```
@@ -121,7 +123,7 @@ frontend/
   src/
     components/           AppShell
     features/auth/        AuthContext, LoginPage
-    pages/                DashboardPage
+    pages/                DashboardPage, ProviderSettingsPage
     lib/api.ts            typed client + ApiError
     test/setup.ts         jsdom cleanup
 ```
@@ -182,14 +184,11 @@ a genuine outage is a fallback test nobody runs.
 
 ## Next step
 
-Phase 2 in the UI, then Phase 3.
+Phase 3: the vertical slice.
 
-1. **Provider settings page** — the backend for it already exists in `app/providers/`
-   (protocol, both providers, connection test, capability probe). What is missing is the
-   `/api/providers` CRUD routes and the form.
-2. **Phase 3 vertical slice** — `SearchProvider` + Tavily, migration `0002` for
-   `workflow_runs` / `workflow_steps` / `agent_events` / `workflow_sources`, then the
-   Orchestrator → Research → Writer graph.
+1. `SearchProvider` + Tavily (`FakeSearchProvider` for tests) — needs `TAVILY_API_KEY`.
+2. Migration `0002` for `workflow_runs`, `workflow_steps`, `agent_events`, `workflow_sources`.
+3. LangGraph graph: Orchestrator (bounded planner) → Research → Writer.
 
 Open decisions that belong to those phases, not to the shell: routing (a router arrives
 with the monitor and history pages) and client-state management (nothing yet needs it).

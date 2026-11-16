@@ -17,7 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app import __version__
-from app.api.routes import auth, health
+from app.api.routes import auth, health, providers
 from app.core.errors import AuronError, ErrorCode
 from app.core.logging import configure_logging, set_request_id
 from app.core.settings import Settings, get_settings
@@ -25,6 +25,27 @@ from app.db.seed import ensure_seed_user
 from app.db.session import dispose_engine, get_sessionmaker
 
 logger = logging.getLogger(__name__)
+
+
+def _serialize_validation_errors(exc: RequestValidationError) -> list[dict[str, object]]:
+    """Flatten pydantic errors into something JSON can hold.
+
+    `exc.errors()` includes the original exception object in `ctx` for errors raised by
+    custom validators, which is not serializable — returning it directly turns any 422
+    from a validator into a 500.
+    """
+    serialized: list[dict[str, object]] = []
+    for error in exc.errors():
+        item: dict[str, object] = {
+            "loc": [str(part) for part in error.get("loc", ())],
+            "msg": str(error.get("msg", "")),
+            "type": str(error.get("type", "")),
+        }
+        context = error.get("ctx")
+        if context:
+            item["ctx"] = {str(key): str(value) for key, value in context.items()}
+        serialized.append(item)
+    return serialized
 
 
 async def _seed_account(settings: Settings) -> None:
@@ -86,12 +107,13 @@ def create_app(settings: Settings | None = None, *, seed: bool = True) -> FastAP
             content={
                 "error_code": ErrorCode.VALIDATION_ERROR.value,
                 "message": "Request validation failed",
-                "details": {"errors": exc.errors()},
+                "details": {"errors": _serialize_validation_errors(exc)},
             },
         )
 
     app.include_router(health.router)
     app.include_router(auth.router)
+    app.include_router(providers.router)
     return app
 
 

@@ -45,7 +45,7 @@ function Card({
   )
 }
 
-export function DashboardPage() {
+export function DashboardPage({ onManageProviders }: { onManageProviders: () => void }) {
   const { user } = useAuth()
   const [health, setHealth] = useState<Health | null>(null)
   const [healthError, setHealthError] = useState<string | null>(null)
@@ -128,10 +128,10 @@ export function DashboardPage() {
           </p>
           <button
             type="button"
-            disabled
-            className="mt-4 cursor-not-allowed rounded-lg border border-white/10 px-3 py-1.5 text-sm text-slate-500"
+            onClick={onManageProviders}
+            className="mt-4 rounded-lg border border-white/10 px-3 py-1.5 text-sm text-slate-200 hover:border-white/25"
           >
-            Add provider — Phase 2
+            Add provider
           </button>
         </Card>
       </div>
