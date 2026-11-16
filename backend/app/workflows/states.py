@@ -125,3 +125,42 @@ def assert_transition(current: RunStatus, target: RunStatus) -> None:
 
 def is_terminal(status: RunStatus | str) -> bool:
     return str(status) in {state.value for state in TERMINAL_STATUSES}
+
+
+class EventType(StrEnum):
+    """Run events written to `agent_events` and streamed over SSE (plan 10, 11.2).
+
+    The database CHECK constraint derives its values from `EVENT_TYPES`, so adding an
+    event type here without a migration is impossible rather than silently rejected at
+    insert time.
+    """
+
+    RUN_STARTED = "run.started"
+    RUN_COMPLETED = "run.completed"
+    RUN_FAILED = "run.failed"
+    RUN_CANCELLED = "run.cancelled"
+    RUN_CANCEL_REQUESTED = "run.cancel_requested"
+
+    PLAN_CREATED = "plan.created"
+
+    STEP_STARTED = "step.started"
+    STEP_COMPLETED = "step.completed"
+    STEP_FAILED = "step.failed"
+    STEP_RETRYING = "step.retrying"
+
+    TOOL_CALLED = "tool.called"
+    PROVIDER_SWITCHED = "provider.switched"
+    BUDGET_EXCEEDED = "budget.exceeded"
+
+
+EVENT_TYPES: tuple[str, ...] = tuple(event.value for event in EventType)
+
+#: Events that end a stream. The server closes the connection after one of these, so a
+#: browser holds one connection per live run instead of one per finished run.
+TERMINAL_EVENT_TYPES: frozenset[str] = frozenset(
+    {
+        EventType.RUN_COMPLETED.value,
+        EventType.RUN_FAILED.value,
+        EventType.RUN_CANCELLED.value,
+    }
+)

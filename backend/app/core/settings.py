@@ -54,6 +54,11 @@ class Settings(BaseSettings):
     max_wallclock_seconds: int = 900
     max_sources_per_run: int = 10
 
+    # --- Live monitoring (plan 11.2) ---
+    #: Comment frame interval on the SSE stream, chosen to stay under the 60-second idle
+    #: timeout most proxies apply. Tests set it low so a heartbeat is observable.
+    sse_heartbeat_seconds: float = Field(default=15.0, gt=0)
+
     @property
     def is_production(self) -> bool:
         return self.auron_env == "production"

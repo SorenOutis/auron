@@ -2,7 +2,9 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '../lib/api'
-import type { RunDetail, WorkflowDetail } from '../lib/api'
+import type { RunDetail, RunEvent, WorkflowDetail } from '../lib/api'
+import { subscribeToRun } from '../lib/events'
+import type { RunStreamHandlers } from '../lib/events'
 import { WorkflowPage } from './WorkflowPage'
 
 vi.mock('../lib/api', async () => {
@@ -12,13 +14,24 @@ vi.mock('../lib/api', async () => {
     api: {
       getWorkflow: vi.fn(),
       getRun: vi.fn(),
+      getRunEvents: vi.fn(),
       startRun: vi.fn(),
       cancelRun: vi.fn(),
+      // A pure URL builder, so the mock keeps the real implementation.
+      exportUrl: (id: string, format: string) => `/api/runs/${id}/export?format=${format}`,
     },
   }
 })
 
+// The stream is mocked at the module boundary: jsdom has no EventSource, and a test
+// wants to decide exactly which events arrive and when.
+vi.mock('../lib/events', async () => {
+  const actual = await vi.importActual<typeof import('../lib/events')>('../lib/events')
+  return { ...actual, subscribeToRun: vi.fn(() => () => {}) }
+})
+
 const mockedApi = vi.mocked(api)
+const mockedSubscribe = vi.mocked(subscribeToRun)
 
 const WORKFLOW: WorkflowDetail = {
   id: 'w1',
@@ -46,8 +59,18 @@ const WORKFLOW: WorkflowDetail = {
       created_at: '2026-01-01T10:00:00Z',
       started_at: '2026-01-01T10:00:01Z',
       completed_at: '2026-01-01T10:00:31Z',
+      cancel_requested_at: null,
     },
   ],
+}
+
+const EVENT: RunEvent = {
+  id: 12,
+  type: 'step.completed',
+  message: 'researcher finished',
+  step_id: 's2',
+  created_at: '2026-01-01T10:00:05Z',
+  data: { step_key: 'research', model: 'gpt-4o-mini', source_count: 4 },
 }
 
 const RUN: RunDetail = {
@@ -114,6 +137,8 @@ beforeEach(() => {
   vi.clearAllMocks()
   mockedApi.getWorkflow.mockResolvedValue(WORKFLOW)
   mockedApi.getRun.mockResolvedValue(RUN)
+  mockedApi.getRunEvents.mockResolvedValue([])
+  mockedSubscribe.mockReturnValue(() => {})
 })
 
 describe('WorkflowPage', () => {
@@ -222,5 +247,125 @@ describe('WorkflowPage', () => {
     await screen.findByText("Nitrate in Riverdale's water")
     expect(screen.queryByRole('button', { name: 'Cancel run' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Run again' })).toBeTruthy()
+  })
+  it('shows the recorded event log for a finished run', async () => {
+    mockedApi.getRunEvents.mockResolvedValue([EVENT])
+
+    render(<WorkflowPage workflowId="w1" />)
+
+    expect(await screen.findByText('Recorded activity')).toBeTruthy()
+    expect(screen.getByText('step.completed')).toBeTruthy()
+    expect(screen.getByText('researcher finished')).toBeTruthy()
+    // The tool/model detail is the reason the log exists, not just the event name.
+    expect(screen.getByText(/gpt-4o-mini · 4 sources/)).toBeTruthy()
+    expect(mockedApi.getRunEvents).toHaveBeenCalledWith('r1')
+  })
+
+  it('appends live events while the run is in flight', async () => {
+    mockedApi.getRun.mockResolvedValue({ ...RUN, status: 'researching' })
+    let handlers: RunStreamHandlers | undefined
+    mockedSubscribe.mockImplementation((_runId, passed) => {
+      handlers = passed
+      return () => {}
+    })
+
+    render(<WorkflowPage workflowId="w1" />)
+
+    await waitFor(() => expect(mockedSubscribe).toHaveBeenCalled())
+    expect(mockedSubscribe.mock.calls[0][0]).toBe('r1')
+    expect(screen.getByText('live')).toBeTruthy()
+
+    handlers?.onEvent({ ...EVENT, id: 99, message: 'writer started', type: 'step.started' })
+
+    expect(await screen.findByText('writer started')).toBeTruthy()
+    expect(screen.getByText('step.started')).toBeTruthy()
+  })
+
+  it('refetches the run record when the stream reports a terminal event', async () => {
+    mockedApi.getRun.mockResolvedValue({ ...RUN, status: 'writing' })
+    let handlers: RunStreamHandlers | undefined
+    mockedSubscribe.mockImplementation((_runId, passed) => {
+      handlers = passed
+      return () => {}
+    })
+
+    render(<WorkflowPage workflowId="w1" />)
+    await waitFor(() => expect(mockedSubscribe).toHaveBeenCalled())
+    expect(mockedApi.getRun).toHaveBeenCalledTimes(1)
+
+    // Streaming is advisory: the terminal event must trigger an authoritative refetch
+    // rather than being trusted as the final state.
+    handlers?.onEvent({
+      ...EVENT,
+      id: 100,
+      type: 'run.completed',
+      message: 'run completed',
+      data: { status: 'completed' },
+    })
+
+    await waitFor(() => expect(mockedApi.getRun).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(mockedApi.getWorkflow).toHaveBeenCalledTimes(2))
+  })
+
+  it('shows progress against the planned steps, not an invented percentage', async () => {
+    mockedApi.getRunEvents.mockResolvedValue([
+      {
+        ...EVENT,
+        id: 1,
+        type: 'plan.created',
+        message: 'the orchestrator planned the task',
+        data: { steps: ['orchestrator', 'research', 'writer'] },
+      },
+    ])
+
+    render(<WorkflowPage workflowId="w1" />)
+
+    // Three planned, two recorded and completed: the denominator comes from the plan,
+    // so a masked or added branch changes the number rather than the percentage.
+    expect(await screen.findByText('2 of 3')).toBeTruthy()
+    expect(screen.getByText('planned steps finished')).toBeTruthy()
+  })
+
+  it('offers both export formats for a finished run', async () => {
+    render(<WorkflowPage workflowId="w1" />)
+
+    const markdown = await screen.findByRole('link', { name: 'Markdown' })
+    const json = screen.getByRole('link', { name: /JSON/ })
+
+    expect(markdown.getAttribute('href')).toBe('/api/runs/r1/export?format=md')
+    expect(json.getAttribute('href')).toBe('/api/runs/r1/export?format=json')
+  })
+
+  it('opens an earlier run from the history', async () => {
+    const earlier = { ...WORKFLOW.runs[0], id: 'r0', run_number: 0, status: 'failed' as const }
+    mockedApi.getWorkflow.mockResolvedValue({
+      ...WORKFLOW,
+      runs: [WORKFLOW.runs[0], earlier],
+    })
+    mockedApi.getRun.mockImplementation(async (id: string) =>
+      id === 'r0'
+        ? { ...RUN, id: 'r0', run_number: 0, status: 'failed', error_code: 'provider_connection' }
+        : RUN,
+    )
+
+    render(<WorkflowPage workflowId="w1" />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'open run 0' }))
+
+    await waitFor(() => expect(mockedApi.getRun).toHaveBeenCalledWith('r0'))
+    expect(await screen.findByText(/Run failed · provider_connection/)).toBeTruthy()
+  })
+
+  it('says cancellation was requested while the run is still winding down', async () => {
+    mockedApi.getRun.mockResolvedValue({
+      ...RUN,
+      status: 'researching',
+      cancel_requested_at: '2026-01-01T10:00:10Z',
+    })
+
+    render(<WorkflowPage workflowId="w1" />)
+
+    expect(await screen.findByText('cancellation requested')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Cancelling…' })).toBeTruthy()
   })
 })

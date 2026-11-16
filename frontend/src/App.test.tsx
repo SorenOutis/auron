@@ -16,6 +16,7 @@ vi.mock('./lib/api', async () => {
       health: vi.fn(),
       listWorkflows: vi.fn(),
       listProviders: vi.fn(),
+      listRuns: vi.fn(),
     },
   }
 })
@@ -40,6 +41,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   // The dashboard asks for both lists on mount; default to the honest empty state.
   mockedApi.listWorkflows.mockResolvedValue({ items: [], next_cursor: null })
+  mockedApi.listRuns.mockResolvedValue({ items: [], next_cursor: null })
   mockedApi.listProviders.mockResolvedValue([])
 })
 
@@ -108,5 +110,45 @@ describe('DashboardPage', () => {
     // The workflows section loads asynchronously, so it is awaited rather than read
     // synchronously — an empty list must still say so instead of rendering blank.
     expect(await screen.findByText(/No workflows yet/)).toBeTruthy()
+  })
+
+  it('lists recent runs with their model and marks fallback', async () => {
+    mockedApi.me.mockResolvedValue(USER)
+    mockedApi.health.mockResolvedValue(HEALTHY)
+    mockedApi.listRuns.mockResolvedValue({
+      items: [
+        {
+          id: 'run-1',
+          workflow_id: 'w1',
+          workflow_title: 'Nitrate in Riverdale',
+          run_number: 2,
+          trigger: 'initial',
+          status: 'completed',
+          budgets_json: { max_steps: 12 },
+          fallback_used: true,
+          tokens_in: 900,
+          tokens_out: 400,
+          error_code: null,
+          error_message: null,
+          created_at: '2026-01-01T10:00:00Z',
+          started_at: '2026-01-01T10:00:01Z',
+          completed_at: '2026-01-01T10:00:31Z',
+          cancel_requested_at: null,
+          provider_type: 'ollama',
+          model_name: 'llama3',
+        },
+      ],
+      next_cursor: null,
+    })
+
+    render(<App />)
+
+    // The heading is static; the rows are fetched, so wait for the row itself.
+    expect(await screen.findByText('Nitrate in Riverdale')).toBeTruthy()
+    expect(screen.getByText('Recent runs')).toBeTruthy()
+    expect(screen.getByText('llama3')).toBeTruthy()
+    // A fallback that is not labelled is a fallback nobody notices.
+    expect(screen.getByText('fallback')).toBeTruthy()
+    expect(screen.getByText('1300')).toBeTruthy()
   })
 })

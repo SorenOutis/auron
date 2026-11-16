@@ -187,6 +187,25 @@ export interface WorkflowRunSummary {
   created_at: string
   started_at: string | null
   completed_at: string | null
+  /** Set when cancellation was requested; the run may still finish normally. */
+  cancel_requested_at: string | null
+}
+
+/**
+ * One frame of the run's event stream (`agent_events`).
+ *
+ * `data` carries the event-specific fields: `step_key`, `model`, `provider`,
+ * `source_count`, `query`, `results`, `error_code`, `status`. It stays a loose record
+ * rather than a discriminated union because the renderer treats unknown metadata as
+ * "nothing to show", and a new backend field should not need a frontend change to appear.
+ */
+export interface RunEvent {
+  id: number
+  type: string
+  message: string | null
+  step_id: string | null
+  created_at: string
+  data: Record<string, unknown>
 }
 
 export interface WorkflowStep {
@@ -218,6 +237,18 @@ export interface WorkflowSource {
   content_hash: string
   source_metadata_json: Record<string, unknown>
   retrieved_at: string
+}
+
+/** A run as it appears in the history list (plan 9.6). */
+export interface RunHistoryItem extends WorkflowRunSummary {
+  workflow_title: string
+  provider_type: string | null
+  model_name: string | null
+}
+
+export interface RunHistory {
+  items: RunHistoryItem[]
+  next_cursor: string | null
 }
 
 export interface RunDetail extends WorkflowRunSummary {
@@ -284,6 +315,20 @@ export const api = {
     }),
 
   getRun: (id: string) => request<RunDetail>(`/api/runs/${id}`),
+
+  /** Run history across workflows, newest first. */
+  listRuns: (limit = 5) => request<RunHistory>(`/api/runs?limit=${limit}`),
+
+  /** Event history without the stream: the same rows, for a page that is not live. */
+  getRunEvents: (id: string, after = 0) =>
+    request<RunEvent[]>(`/api/runs/${id}/events/replay?after=${after}`),
+
+  /**
+   * Export URLs are plain links, not fetches: the browser already holds the session
+   * cookie, so a download needs no JavaScript and no blob juggling.
+   */
+  exportUrl: (id: string, format: 'md' | 'json') =>
+    `/api/runs/${id}/export?format=${format}`,
 
   cancelRun: (id: string) =>
     request<{ run: WorkflowRunSummary; cancellation_requested: boolean }>(

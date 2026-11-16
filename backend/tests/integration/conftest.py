@@ -14,6 +14,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from workflow_stack import Stack, stack_lifecycle
 
 from app.api.deps import get_current_user
 from app.core.security import hash_password
@@ -116,3 +117,14 @@ async def client(
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as http_client:
         yield http_client
+
+
+@pytest.fixture
+async def stack() -> AsyncIterator[Stack]:
+    """A committed account, two providers, and fake factories (see `workflow_stack`).
+
+    Defined here rather than in one test module because the workflow, event, export, and
+    history suites all drive runs through the same stack.
+    """
+    async with stack_lifecycle() as value:
+        yield value

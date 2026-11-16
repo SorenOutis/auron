@@ -21,14 +21,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AuronError, ErrorCode, NotFoundError
 from app.core.settings import Settings
-from app.db.models import ProviderConfig, User, Workflow, WorkflowRun
+from app.db.models import (
+    AgentEvent,
+    ProviderConfig,
+    User,
+    Workflow,
+    WorkflowRun,
+    WorkflowSource,
+    WorkflowStep,
+)
 from app.db.session import get_sessionmaker
 from app.providers.resolver import ProviderResolver
 from app.search import SearchError
 from app.search.base import SearchProvider
 from app.workflows import runtime
 from app.workflows.engine import Budgets, WorkflowEngine
-from app.workflows.states import TERMINAL_STATUSES, RunStatus
+from app.workflows.events import EventRecorder
+from app.workflows.states import TERMINAL_STATUSES, EventType, RunStatus
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +45,17 @@ _TERMINAL_VALUES = tuple(status.value for status in TERMINAL_STATUSES)
 
 #: Keeps a reference to in-flight run tasks so they are not garbage collected mid-run.
 _active_tasks: set[asyncio.Task[None]] = set()
+
+
+def _cursor(timestamp: datetime) -> str:
+    """An opaque pagination cursor that survives being put in a query string.
+
+    `isoformat()` renders UTC as `+00:00`, and a literal `+` in a query parameter decodes
+    to a space unless the client remembered to encode it. A cursor that only works when
+    every caller encodes it correctly is a cursor that breaks in logs, in `curl`, and in
+    the one client that forgot. `Z` is the same instant with no reserved characters.
+    """
+    return timestamp.isoformat().replace("+00:00", "Z")
 
 
 # --- lookups --------------------------------------------------------------
@@ -59,7 +79,7 @@ async def list_workflows(
     next_cursor = None
     if len(rows) > limit:
         rows = rows[:limit]
-        next_cursor = rows[-1].created_at.isoformat()
+        next_cursor = _cursor(rows[-1].created_at)
     return rows, next_cursor
 
 
@@ -80,6 +100,131 @@ async def get_run(session: AsyncSession, user_id: uuid.UUID, run_id: uuid.UUID) 
     if workflow is None or workflow.user_id != user_id:
         raise NotFoundError("Run not found")
     return run
+
+
+async def list_runs(
+    session: AsyncSession, user_id: uuid.UUID, *, limit: int = 20, cursor: str | None = None
+) -> tuple[list[tuple[WorkflowRun, str, str | None, str | None]], str | None]:
+    """Run history across the user's workflows, newest first (plan 9.6).
+
+    Returns each run with its workflow title and the attribution of its first step, using
+    two queries rather than one per row: the attribution lives on `workflow_steps`, and a
+    history page showing "which model ran this" would otherwise be an N+1.
+    """
+    query = (
+        select(WorkflowRun, Workflow.title)
+        .join(Workflow, Workflow.id == WorkflowRun.workflow_id)
+        .where(Workflow.user_id == user_id)
+    )
+    if cursor:
+        try:
+            before = datetime.fromisoformat(cursor)
+        except ValueError as exc:
+            raise AuronError(
+                ErrorCode.VALIDATION_ERROR, "cursor is not a valid ISO-8601 timestamp"
+            ) from exc
+        query = query.where(WorkflowRun.created_at < before)
+    query = query.order_by(WorkflowRun.created_at.desc()).limit(limit + 1)
+
+    rows = list((await session.execute(query)).all())
+    next_cursor = None
+    if len(rows) > limit:
+        rows = rows[:limit]
+        next_cursor = _cursor(rows[-1][0].created_at)
+
+    run_ids = [run.id for run, _ in rows]
+    attribution: dict[uuid.UUID, tuple[str | None, str | None]] = {}
+    if run_ids:
+        steps = (
+            await session.execute(
+                select(
+                    WorkflowStep.run_id,
+                    WorkflowStep.provider_type,
+                    WorkflowStep.model_name,
+                )
+                .where(WorkflowStep.run_id.in_(run_ids))
+                .order_by(WorkflowStep.run_id, WorkflowStep.started_at, WorkflowStep.step_key)
+            )
+        ).all()
+        for run_id, provider_type, model_name in steps:
+            # First step wins: every step of a healthy run carries the same attribution,
+            # and the first one answers "what ran this" without a second round trip.
+            attribution.setdefault(run_id, (provider_type, model_name))
+
+    return [
+        (run, title, *attribution.get(run.id, (None, None))) for run, title in rows
+    ], next_cursor
+
+
+async def load_run_bundle(
+    session: AsyncSession, user_id: uuid.UUID, run_id: uuid.UUID
+) -> tuple[WorkflowRun, Workflow, list[WorkflowStep], list[WorkflowSource]]:
+    """Everything an export or a stream needs, ownership already checked."""
+    run = await get_run(session, user_id, run_id)
+    workflow = await session.get(Workflow, run.workflow_id)
+    if workflow is None:  # pragma: no cover - cascade deletes runs with workflows
+        raise NotFoundError("Run not found")
+    steps = list(
+        (
+            await session.execute(
+                select(WorkflowStep)
+                .where(WorkflowStep.run_id == run.id)
+                .order_by(WorkflowStep.started_at, WorkflowStep.step_key)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    sources = list(
+        (
+            await session.execute(
+                select(WorkflowSource)
+                .where(WorkflowSource.run_id == run.id)
+                .order_by(WorkflowSource.source_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return run, workflow, steps, sources
+
+
+async def request_cancel(
+    session: AsyncSession, user_id: uuid.UUID, run_id: uuid.UUID
+) -> WorkflowRun:
+    """Set the cancel flag and record that the request was made (plan 11.3).
+
+    The event is written here rather than in the engine because the request can arrive
+    while no engine code is executing — waiting for a node boundary to log it would hide
+    the request until after the thing it was asking to stop.
+    """
+    run = await get_run(session, user_id, run_id)
+    if run.status in _TERMINAL_VALUES or run.cancel_requested_at is not None:
+        return run
+
+    run.cancel_requested_at = datetime.now(UTC)
+    await session.commit()
+    await session.refresh(run)
+
+    await EventRecorder(session, run.id).emit(
+        EventType.RUN_CANCEL_REQUESTED,
+        message="cancellation requested; it takes effect at the next node boundary",
+        metadata={"status": run.status},
+    )
+    return run
+
+
+async def list_events(
+    session: AsyncSession, run_id: uuid.UUID, *, after: int = 0, limit: int = 500
+) -> list[AgentEvent]:
+    """The replay query: everything newer than the id the client last saw."""
+    result = await session.execute(
+        select(AgentEvent)
+        .where(AgentEvent.run_id == run_id, AgentEvent.id > after)
+        .order_by(AgentEvent.id)
+        .limit(limit)
+    )
+    return list(result.scalars().all())
 
 
 # --- creation -------------------------------------------------------------
@@ -365,5 +510,18 @@ async def recover_orphaned_runs(session: AsyncSession) -> list[uuid.UUID]:
         touched.append(run.id)
 
     await session.commit()
+
+    for run in orphans:
+        # Recorded as an event too, so a client that opens the monitor on an interrupted
+        # run sees why it stopped instead of a run with a status and no explanation.
+        await EventRecorder(session, run.id).emit(
+            EventType.RUN_FAILED,
+            message="the server restarted while this run was in progress",
+            metadata={
+                "status": RunStatus.FAILED.value,
+                "error_code": ErrorCode.INTERRUPTED.value,
+            },
+        )
+
     logger.warning("marked %d interrupted run(s) as failed: %s", len(touched), touched)
     return touched

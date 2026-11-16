@@ -12,7 +12,6 @@ Two conventions worth noting:
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
 
 from fastapi import APIRouter, Header, Query, Response, status
 from sqlalchemy import select
@@ -20,22 +19,17 @@ from sqlalchemy import select
 from app.api.deps import AppSettings, CurrentUser, DbSession
 from app.core.errors import AuronError, ErrorCode
 from app.core.ratelimit import SlidingWindowLimiter
-from app.db.models import User, WorkflowRun, WorkflowSource, WorkflowStep
+from app.db.models import User, WorkflowRun
 from app.schemas.workflow import (
-    CancelOut,
-    RunDetailOut,
     RunStartOut,
     RunStartRequest,
     RunSummaryOut,
-    SourceOut,
-    StepOut,
     WorkflowCreate,
     WorkflowDetailOut,
     WorkflowListOut,
     WorkflowOut,
 )
 from app.services import workflows as service
-from app.workflows.states import TERMINAL_STATUSES
 
 router = APIRouter(prefix="/api", tags=["workflows"])
 
@@ -146,56 +140,3 @@ async def start_run(
     return RunStartOut(run=_run_summary(run), created=created)
 
 
-@router.post("/runs/{run_id}/cancel", response_model=CancelOut)
-async def cancel_run(
-    run_id: uuid.UUID, user: CurrentUser, session: DbSession
-) -> CancelOut:
-    """Request cancellation; the engine observes it at the next node boundary.
-
-    Cooperative by design (plan 11.3): a node mid-call cannot be interrupted safely, so
-    this returns the state at request time rather than blocking until termination.
-    """
-    run = await service.get_run(session, user.id, run_id)
-    terminal = {state.value for state in TERMINAL_STATUSES}
-    if run.status not in terminal and run.cancel_requested_at is None:
-        run.cancel_requested_at = datetime.now(UTC)
-        await session.commit()
-        await session.refresh(run)
-    return CancelOut(
-        run=_run_summary(run),
-        cancellation_requested=run.cancel_requested_at is not None,
-    )
-
-
-@router.get("/runs/{run_id}", response_model=RunDetailOut)
-async def get_run(run_id: uuid.UUID, user: CurrentUser, session: DbSession) -> RunDetailOut:
-    run = await service.get_run(session, user.id, run_id)
-    steps = list(
-        (
-            await session.execute(
-                select(WorkflowStep)
-                .where(WorkflowStep.run_id == run.id)
-                .order_by(WorkflowStep.started_at, WorkflowStep.step_key)
-            )
-        )
-        .scalars()
-        .all()
-    )
-    sources = list(
-        (
-            await session.execute(
-                select(WorkflowSource)
-                .where(WorkflowSource.run_id == run.id)
-                .order_by(WorkflowSource.source_id)
-            )
-        )
-        .scalars()
-        .all()
-    )
-    return RunDetailOut(
-        **_run_summary(run).model_dump(),
-        plan_json=run.plan_json,
-        final_output=run.final_output,
-        steps=[StepOut.model_validate(step) for step in steps],
-        sources=[SourceOut.model_validate(source) for source in sources],
-    )

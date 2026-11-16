@@ -18,11 +18,13 @@ from typing import Any
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
     Float,
     ForeignKey,
+    Identity,
     Index,
     Integer,
     String,
@@ -35,6 +37,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
 from app.workflows.states import (
+    EVENT_TYPES,
     RUN_STATUSES,
     STEP_STATUSES,
     TRIGGERS,
@@ -155,6 +158,9 @@ class WorkflowRun(Base):
     sources: Mapped[list[WorkflowSource]] = relationship(
         back_populates="run", cascade="all, delete-orphan", order_by="WorkflowSource.source_id"
     )
+    events: Mapped[list[AgentEvent]] = relationship(
+        back_populates="run", cascade="all, delete-orphan", order_by="AgentEvent.id"
+    )
 
     __table_args__ = (
         CheckConstraint(_in_clause("status", RUN_STATUSES), name="status_valid"),
@@ -263,4 +269,49 @@ class WorkflowSource(Base):
 
     __table_args__ = (
         UniqueConstraint("run_id", "source_id", name="uq_workflow_sources_run_id_source_id"),
+    )
+
+
+class AgentEvent(Base):
+    """One line of the run's audit trail, and the unit the SSE stream carries (plan 10).
+
+    `id` is a BIGSERIAL rather than a UUID on purpose: it is the SSE `Last-Event-ID`, so
+    it has to be ordered and comparable. Reconnect is then a single indexed query for
+    rows greater than the last id the client saw, which is why the `(run_id, id)` index
+    is not optional (plan 10.1).
+
+    Events are append-only and never updated: a correction is a new event, because a
+    rewritten history is not an audit trail.
+    """
+
+    __tablename__ = "agent_events"
+
+    id: Mapped[int] = mapped_column(
+        BigInteger,
+        Identity(always=False),
+        primary_key=True,
+    )
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workflow_runs.id", ondelete="CASCADE"), nullable=False
+    )
+    workflow_step_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("workflow_steps.id", ondelete="SET NULL")
+    )
+    event_type: Mapped[str] = mapped_column(String(50), nullable=False)
+    message: Mapped[str | None] = mapped_column(Text)
+    #: Redacted by the persistence helper before it reaches this column; a provider key
+    #: in an event payload would be just as exposed as one in a log line.
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(
+        JSON, nullable=False, default=dict, server_default=text("'{}'")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    run: Mapped[WorkflowRun] = relationship(back_populates="events")
+
+    __table_args__ = (
+        CheckConstraint(_in_clause("event_type", EVENT_TYPES), name="event_type_valid"),
+        # The replay query: WHERE run_id = ? AND id > ? ORDER BY id.
+        Index("ix_agent_events_run_id_id", "run_id", "id"),
     )

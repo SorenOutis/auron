@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 
 import { describeError, useAuth } from '../features/auth/AuthContext'
 import { api } from '../lib/api'
-import type { Health, ProviderConfig, Workflow } from '../lib/api'
+import type { Health, ProviderConfig, RunHistoryItem, Workflow } from '../lib/api'
 
 function statusOf(health: Health | null): { label: string; glyph: string; tone: string } {
   if (health === null) {
@@ -165,6 +165,7 @@ export function DashboardPage({
   const [healthError, setHealthError] = useState<string | null>(null)
   const [workflows, setWorkflows] = useState<Workflow[] | null>(null)
   const [providers, setProviders] = useState<ProviderConfig[] | null>(null)
+  const [recentRuns, setRecentRuns] = useState<RunHistoryItem[]>([])
   const [formOpen, setFormOpen] = useState(false)
 
   const refreshHealth = useCallback(async () => {
@@ -193,6 +194,12 @@ export function DashboardPage({
       .listProviders()
       .then(setProviders)
       .catch(() => setProviders([]))
+    // Run history is a convenience panel: if it fails, the workflow list above it is
+    // still true, so the failure is swallowed rather than shown as a page error.
+    void api
+      .listRuns(5)
+      .then((page) => setRecentRuns(page.items))
+      .catch(() => setRecentRuns([]))
   }, [refreshHealth, refreshWorkflows])
 
   const status = statusOf(health)
@@ -328,6 +335,81 @@ export function DashboardPage({
                   <td colSpan={3} className="py-8 text-[13px] text-ink-500">
                     No workflows yet. Create one to plan a task, retrieve sources, and write a
                     draft.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </section>
+
+        <section aria-labelledby="history-heading">
+          <div className="flex items-baseline justify-between">
+            <h2 id="history-heading" className="label-micro">
+              Recent runs
+            </h2>
+            <span className="font-mono text-[10px] text-ink-600">last 5</span>
+          </div>
+          <table className="mt-2 w-full border-collapse text-left">
+            <thead>
+              <tr className="border-y border-ink-800">
+                {['Task', 'Run', 'Status', 'Model', 'Tokens', ''].map((heading, index) => (
+                  <th
+                    key={heading || 'fallback'}
+                    scope="col"
+                    className={`py-2 font-mono text-[10px] font-normal uppercase tracking-[0.12em] text-ink-600 ${
+                      index === 4 ? 'pr-4 text-right' : 'pr-4'
+                    }`}
+                  >
+                    {heading}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {recentRuns.map((entry) => {
+                const tone = glyphFor(entry.status)
+                return (
+                  <tr key={entry.id} className="border-b border-ink-800">
+                    <td className="py-2.5 pr-4">
+                      <button
+                        type="button"
+                        onClick={() => onOpenWorkflow(entry.workflow_id)}
+                        className="cursor-pointer text-left text-[13px] text-ink-200 underline-offset-4 hover:text-bone hover:underline"
+                      >
+                        {entry.workflow_title}
+                      </button>
+                    </td>
+                    <td className="py-2.5 pr-4 font-mono text-[11px] text-ink-500">
+                      {entry.run_number}
+                    </td>
+                    <td className="py-2.5 pr-4">
+                      <span className="flex items-center gap-2">
+                        <span className={`glyph ${tone.glyph}`} aria-hidden="true" />
+                        <span className={`font-mono text-[11px] ${tone.tone}`}>
+                          {entry.status.replace(/_/g, ' ')}
+                        </span>
+                      </span>
+                    </td>
+                    <td className="py-2.5 pr-4 font-mono text-[11px] text-ink-400">
+                      {entry.model_name ?? '—'}
+                    </td>
+                    <td className="py-2.5 pr-4 text-right font-mono text-[11px] text-ink-500">
+                      {entry.tokens_in + entry.tokens_out}
+                    </td>
+                    <td className="py-2.5 pr-0 text-right">
+                      {entry.fallback_used && (
+                        <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-ochre">
+                          fallback
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                )
+              })}
+              {recentRuns.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="py-6 text-[13px] text-ink-500">
+                    No runs yet.
                   </td>
                 </tr>
               )}
