@@ -1,0 +1,154 @@
+"""OpenAI-compatible provider against a mock transport (plan 6.1). No network."""
+
+from __future__ import annotations
+
+import json
+
+import httpx
+import pytest
+from pydantic import BaseModel
+
+from app.providers.base import ErrorClass, ProviderError
+from app.providers.openai_compat import OpenAICompatibleProvider
+
+API_KEY = "sk-test-key-0123456789"
+
+
+def build(handler, **kwargs) -> OpenAICompatibleProvider:
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    return OpenAICompatibleProvider(
+        config_id=7,
+        base_url="https://api.example.com/v1/",
+        model_name="gpt-x",
+        api_key=API_KEY,
+        http_client=client,
+        **kwargs,
+    )
+
+
+def chat_response(content: str = "hello") -> httpx.Response:
+    return httpx.Response(
+        200,
+        json={
+            "model": "gpt-x-2024-01",
+            "choices": [{"message": {"content": content}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 11, "completion_tokens": 3},
+        },
+    )
+
+
+async def test_successful_completion_maps_response_fields():
+    seen: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        seen["auth"] = request.headers.get("authorization")
+        seen["body"] = json.loads(request.content)
+        return chat_response("the answer")
+
+    response = await build(handler).complete([{"role": "user", "content": "hi"}])
+
+    assert seen["url"] == "https://api.example.com/v1/chat/completions"
+    assert seen["auth"] == f"Bearer {API_KEY}"
+    assert seen["body"]["model"] == "gpt-x"
+    assert seen["body"]["messages"] == [{"role": "user", "content": "hi"}]
+
+    assert response.text == "the answer"
+    assert response.provider_type == "openai"
+    assert response.provider_config_id == 7
+    assert response.model_name == "gpt-x-2024-01"
+    assert response.usage is not None
+    assert response.usage.tokens_in == 11
+    assert response.usage.tokens_out == 3
+    assert response.finish_reason == "stop"
+    assert response.latency_ms >= 0
+
+
+async def test_schema_is_sent_as_json_schema_response_format():
+    captured: dict[str, object] = {}
+
+    class Report(BaseModel):
+        title: str
+        sections: list[str]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.update(json.loads(request.content))
+        return chat_response('{"title": "t", "sections": []}')
+
+    await build(handler).complete([{"role": "user", "content": "hi"}], schema=Report)
+
+    response_format = captured["response_format"]
+    assert response_format["type"] == "json_schema"
+    assert response_format["json_schema"]["name"] == "Report"
+    assert "title" in response_format["json_schema"]["schema"]["properties"]
+
+
+async def test_auth_failure_is_classified_and_not_retryable_for_fallback():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"error": {"message": "invalid api key"}})
+
+    with pytest.raises(ProviderError) as excinfo:
+        await build(handler).complete([{"role": "user", "content": "hi"}])
+
+    assert excinfo.value.error_class is ErrorClass.AUTH
+    assert excinfo.value.fallback_allowed("connection_only") is False
+
+
+async def test_server_error_is_connection_class():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, text="overloaded")
+
+    with pytest.raises(ProviderError) as excinfo:
+        await build(handler).complete([{"role": "user", "content": "hi"}])
+
+    assert excinfo.value.error_class is ErrorClass.CONNECTION
+    assert excinfo.value.fallback_allowed("connection_only") is True
+
+
+async def test_transport_failure_is_connection_class():
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused", request=request)
+
+    with pytest.raises(ProviderError) as excinfo:
+        await build(handler).complete([{"role": "user", "content": "hi"}])
+
+    assert excinfo.value.error_class is ErrorClass.CONNECTION
+
+
+async def test_malformed_payload_is_invalid_config():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"unexpected": True})
+
+    with pytest.raises(ProviderError) as excinfo:
+        await build(handler).complete([{"role": "user", "content": "hi"}])
+
+    assert excinfo.value.error_class is ErrorClass.INVALID_CONFIG
+
+
+async def test_list_models_returns_ids():
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/models"
+        return httpx.Response(200, json={"data": [{"id": "gpt-x"}, {"id": "gpt-y"}]})
+
+    assert await build(handler).list_models() == ["gpt-x", "gpt-y"]
+
+
+async def test_health_treats_missing_model_endpoint_as_healthy():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, text="not found")
+
+    health = await build(handler).health()
+
+    assert health.ok is True
+    assert health.capabilities is not None
+    assert health.capabilities.model_listing is False
+
+
+async def test_health_reports_model_absent_from_list():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"data": [{"id": "some-other-model"}]})
+
+    health = await build(handler).health()
+
+    assert health.ok is False
+    assert "gpt-x" in health.message

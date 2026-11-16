@@ -1,0 +1,28 @@
+# Development backing services.
+#
+# Postgres only, on port 5433 to avoid colliding with a native install.
+# Ollama is deliberately NOT here — it runs on the host so the fallback
+# scenario can be demonstrated against a real local model without GPU
+# passthrough. The backend reaches it at http://host.docker.internal:11434
+# (macOS/Windows) or via a host gateway entry on Linux. See README.
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: auron-postgres
+    environment:
+      POSTGRES_USER: auron
+      POSTGRES_PASSWORD: auron
+      POSTGRES_DB: auron
+    ports:
+      - "5433:5432"
+    volumes:
+      - auron-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U auron -d auron"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  auron-pgdata:

@@ -1,0 +1,193 @@
+# Auron
+
+Multi-agent AI workflow platform. A user submits a research or analysis task in the
+browser; a team of specialized agents (Orchestrator, Research, Analyst, Writer, Fact
+Checker, Reviewer) works through it under explicit budgets, with every step attributed
+to the provider and model that produced it, and with visible, logged provider fallback
+between an OpenAI-compatible API and a local Ollama runtime.
+
+Full specification: [`auron_project_plan.md`](./auron_project_plan.md).
+
+## Status
+
+This repository is at the end of **Phase 0** with the core of **Phase 2** complete.
+
+| Area | State |
+|---|---|
+| Repo layout, tooling, lint, tests | Done |
+| Settings, error taxonomy, secret redaction | Done |
+| Provider protocol (`ModelProvider`) | Done |
+| OpenAI-compatible provider | Done, 9 tests |
+| Ollama provider | Done, 9 tests |
+| `FakeProvider` + failure injection | Done |
+| Fallback resolver with policy matrix | Done, 12 tests |
+| Structured-output probe (fallback eligibility) | Done |
+| FastAPI app, `/api/health`, error handlers, request IDs | Done, verified by booting uvicorn |
+| SQLAlchemy models + Alembic migration | Done, applied to PostgreSQL 17 |
+| Single-user auth (Argon2 + JWT cookie), seeded account | Done, 24 tests + live login verified |
+| Provider credential encryption (Fernet) | Done |
+| PostgreSQL 17 (native service, port 5432) | Running, migrations applied |
+| React 19 + TypeScript + Tailwind shell (login, dashboard) | Done, 10 component tests |
+| Search tool (`SearchProvider`) | Not started — Phase 3 |
+| Workflow tables, runs, steps, events | Not started — Phase 3 |
+| LangGraph orchestration | Not started — Phase 3 |
+| Workflow monitor, history, results pages | Not started — Phase 4 |
+
+**Backend:** 114 offline tests + 3 live-database integration tests pass.
+**Frontend:** 10 component tests pass, TypeScript build clean.
+Neither suite touches the network.
+
+## Prerequisites
+
+- Python 3.12+
+- [uv](https://docs.astral.sh/uv/) (installed via `winget install astral-sh.uv`)
+- PostgreSQL 17 as a Windows service on port **5432** (service `postgresql-x64-17`)
+- Ollama — optional, only needed to exercise the local provider against a real model
+- Docker — optional; `docker-compose.yml` publishes a second Postgres on **5433** for
+  machines that prefer containers
+
+## Quick start
+
+Two terminals:
+
+```bash
+# terminal 1 — API
+cd backend
+uv sync
+uv run alembic upgrade head              # creates users + provider_configs
+uv run uvicorn app.main:app --reload     # http://127.0.0.1:8000/api/health
+
+# terminal 2 — UI
+cd frontend
+npm install
+npm run dev                              # http://localhost:5173
+```
+
+The dev server proxies `/api` to the backend, so the session cookie stays same-origin
+and CORS never enters the picture. Open <http://localhost:5173> and sign in.
+
+Development login (seeded from `backend/.env`):
+
+```
+email:    admin@auron.local
+password: auron-dev-password
+```
+
+Tests:
+
+```bash
+cd backend  && uv run pytest                # 114 tests, offline, no database required
+cd backend  && uv run pytest -m integration # 3 tests against the live PostgreSQL
+cd frontend && npm test                     # 10 component tests (vitest + jsdom)
+cd frontend && npm run build                # tsc -b + vite build
+cd backend  && uv run alembic upgrade head --sql   # render migrations without a database
+```
+
+## Verified end-to-end
+
+Run against the live service, not mocked:
+
+```
+GET  /api/health              → 200 {"status":"ok","checks":{"database":{"ok":true}}}
+POST /api/auth/login (wrong)  → 401 {"error_code":"unauthenticated"}
+POST /api/auth/login          → 200 + HttpOnly auron_session cookie
+GET  /api/auth/me  (cookie)   → 200 {"id":"9fcd5c77-...","name":"Administrator"}
+GET  /api/auth/me  (no cookie)→ 401 {"error_code":"unauthenticated"}
+POST /api/auth/logout         → 204, cookie cleared, /me returns 401 again
+```
+
+`GET /api/health` returns `200 {"status":"degraded"}` when the database is stopped,
+with the failing check named — the API does not refuse to boot.
+
+## Layout
+
+```text
+auron_project_plan.md     Technical specification (v1.1)
+docker-compose.yml        Postgres on :5433 (for machines that prefer containers)
+backend/
+  alembic/                migration environment + versions
+  app/
+    api/                  deps (Annotated), routes: health, auth
+    core/                 settings, errors, redaction, security, crypto, logging
+    db/                   base, session, models, seed
+    providers/            protocol, openai_compat, ollama, fake, resolver
+    schemas/              request/response contracts
+    services/             user lookups
+    main.py               app factory, error handlers, request IDs
+  tests/                  unit + API tests (offline) + integration/ (live DB)
+frontend/
+  src/
+    components/           AppShell
+    features/auth/        AuthContext, LoginPage
+    pages/                DashboardPage
+    lib/api.ts            typed client + ApiError
+    test/setup.ts         jsdom cleanup
+```
+
+## Environment
+
+Copy `.env.example` to `.env` before running anything that needs credentials.
+Development mode starts without credentials so a fresh clone can run the tests;
+production refuses to start without `AURON_SECRET_KEY`, `AURON_JWT_SECRET`, and
+`AURON_ADMIN_PASSWORD_HASH` (see `app/core/settings.py`).
+
+| Variable | Purpose |
+|---|---|
+| `AURON_ENV` | `development` / `staging` / `production` |
+| `AURON_SECRET_KEY` | Fernet key encrypting stored provider credentials |
+| `AURON_JWT_SECRET` | Session cookie signing |
+| `AURON_ADMIN_EMAIL` / `AURON_ADMIN_PASSWORD_HASH` | Seeded single-user account |
+| `DATABASE_URL` | Postgres connection string |
+| `TAVILY_API_KEY` | Research agent search tool |
+| `MODEL_MAX_RETRIES` / `MODEL_TIMEOUT_S` | Per-call retry and timeout |
+| `FALLBACK_POLICY` | `disabled` / `connection_only` / `retryable` |
+
+## Design notes worth knowing before extending this
+
+**Provider errors are classified, not guessed.** Fallback is decided from an
+`ErrorClass`, and the policy matrix is testable: `AUTH`, `INVALID_CONFIG`, and
+`SCHEMA_VALIDATION` never fall back, because switching providers does not fix a bad key
+or a bad prompt, and it hides the real failure behind a differently-behaved model.
+
+**Redaction matches key structure, not substrings.** `tokens_out` and `max_tokens` are
+measurements, not secrets. A substring rule destroys the usage data the provider layer
+exists to record — this was caught by a test, not by review.
+
+**Constraint names in migrations are short, not fully qualified.** Alembic applies the
+metadata naming convention (including `ck_%(table_name)s_%(constraint_name)s`) to
+`op.create_table`. Passing an already-qualified name yields
+`ck_provider_configs_ck_provider_configs_...`. The `uq`/`pk`/`fk` templates do not
+include `%(constraint_name)s`, which is why only check constraints are affected. A
+regression test renders the migration offline and asserts the name appears once.
+
+**Log filters mutate records only when they redact.** Replacing `msg` with interpolated
+text while leaving `args` populated breaks every later formatting pass, and logging
+swallows the resulting exception — so the line silently disappears. That bug cost a
+startup log line until a test reformatted the same record twice.
+
+**Schema drift is checked against the real database.**
+`tests/integration/test_postgres_live.py` runs Alembic's `compare_metadata` between the
+models and the migrated schema. Unit tests cannot see this: the migration is hand-written,
+so the models and the database can disagree while every offline test passes.
+
+**Fallback eligibility is verified, not assumed.** `verify_structured_output()` performs
+a real schema round-trip; a local model that cannot emit valid JSON is refused as a
+fallback rather than silently corrupting a run.
+
+**No test touches the network.** Every provider test uses `httpx.MockTransport`;
+fallback tests use `FakeProvider` with injected failures. A fallback test that requires
+a genuine outage is a fallback test nobody runs.
+
+## Next step
+
+Phase 2 in the UI, then Phase 3.
+
+1. **Provider settings page** — the backend for it already exists in `app/providers/`
+   (protocol, both providers, connection test, capability probe). What is missing is the
+   `/api/providers` CRUD routes and the form.
+2. **Phase 3 vertical slice** — `SearchProvider` + Tavily, migration `0002` for
+   `workflow_runs` / `workflow_steps` / `agent_events` / `workflow_sources`, then the
+   Orchestrator → Research → Writer graph.
+
+Open decisions that belong to those phases, not to the shell: routing (a router arrives
+with the monitor and history pages) and client-state management (nothing yet needs it).
