@@ -72,6 +72,14 @@ class AgentError(Exception):
         self.detail = detail
 
 
+@dataclass(slots=True)
+class ToolCall:
+    """One search the agent issued, and how much came back."""
+
+    query: str
+    result_count: int
+
+
 @dataclass
 class AgentResult:
     """What a step produces, including the attribution the run record must show."""
@@ -93,6 +101,9 @@ class AgentResult:
     sources: list[SearchResult] = field(default_factory=list)
     #: Queries issued, for the step record and the run audit trail.
     queries: list[str] = field(default_factory=list)
+    #: Per-query outcome, so the monitor can show what the tool actually did rather than
+    #: a single "researched" line that hides a search returning nothing.
+    tool_calls: list[ToolCall] = field(default_factory=list)
     #: Set by the writer step: the mechanical citation audit (plan 5.5 stage 1).
     citation_report: CitationReport | None = None
 

@@ -102,6 +102,9 @@ class RunSummaryOut(BaseModel):
     created_at: datetime
     started_at: datetime | None
     completed_at: datetime | None
+    #: Set when a cancellation was *requested* (plan 11.3). The run may still finish
+    #: normally, so this is reported separately from `status` rather than folded into it.
+    cancel_requested_at: datetime | None = None
 
 
 class RunDetailOut(RunSummaryOut):
@@ -109,6 +112,39 @@ class RunDetailOut(RunSummaryOut):
     final_output: str | None
     steps: list[StepOut]
     sources: list[SourceOut]
+
+
+class EventOut(BaseModel):
+    """One event in the same shape the stream delivers it.
+
+    Deliberately *not* `from_attributes` over the ORM row: the wire shape must match
+    `app.workflows.events.serialize()` exactly, or a client reading replay JSON and a
+    client reading frames need two adapters — and the one that was never tested is the
+    one that breaks. `type`/`data` here, not `event_type`/`metadata_json`.
+    """
+
+    #: BIGSERIAL: ordered, and doubles as the SSE `Last-Event-ID`.
+    id: int
+    type: str
+    message: str | None
+    step_id: uuid.UUID | None
+    created_at: datetime
+    data: dict[str, Any]
+
+
+class RunHistoryItem(RunSummaryOut):
+    """A run as it appears in the history list (plan 9.6)."""
+
+    workflow_title: str
+    #: From the run's first step, so the list can show which model ran it, and whether
+    #: fallback happened, without a request per row.
+    provider_type: str | None = None
+    model_name: str | None = None
+
+
+class RunHistoryOut(BaseModel):
+    items: list[RunHistoryItem]
+    next_cursor: str | None = None
 
 
 class RunStartOut(BaseModel):
@@ -133,8 +169,11 @@ class CancelOut(BaseModel):
 
 __all__ = [
     "CancelOut",
+    "EventOut",
     "RUN_STATUSES",
     "RunDetailOut",
+    "RunHistoryItem",
+    "RunHistoryOut",
     "RunStartOut",
     "RunStartRequest",
     "RunStatus",

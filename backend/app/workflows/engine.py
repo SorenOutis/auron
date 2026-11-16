@@ -41,13 +41,38 @@ from app.providers.base import ErrorClass, ProviderError
 from app.providers.resolver import ProviderResolver
 from app.schemas.agent import PLANNABLE_NODES, Plan, ResearchOutput
 from app.search.base import SearchProvider, SearchResult
-from app.workflows.states import TERMINAL_STATUSES, RunStatus, assert_transition, can_transition
+from app.workflows.events import EventRecorder
+from app.workflows.states import (
+    TERMINAL_STATUSES,
+    EventType,
+    RunStatus,
+    assert_transition,
+    can_transition,
+)
 
 logger = logging.getLogger(__name__)
 
 #: Nodes this build can actually execute. A plan that selects an optional node outside
 #: this set is masked rather than allowed to route into a node that does not exist.
 IMPLEMENTED_NODES: frozenset[str] = frozenset()
+
+
+def planned_nodes(plan: Plan) -> list[str]:
+    """The nodes this run intends to execute, in graph order.
+
+    This is what a progress indicator counts against. It is derived from the post-masking
+    plan, so a branch this build cannot run is neither planned nor counted — a monitor
+    that shows "2 of 5" forever on a three-node run is worse than showing nothing.
+    """
+    nodes = ["orchestrator", "research"]
+    if plan.include_analysis:
+        nodes.append("analysis")
+    nodes.append("writer")
+    if plan.include_fact_check:
+        nodes.append("fact_check")
+    if plan.include_review:
+        nodes.append("review")
+    return nodes
 
 _AGENT_VERSIONS: dict[str, str] = {
     "orchestrator": orchestrator.VERSION,
@@ -148,6 +173,10 @@ class WorkflowEngine:
         self.search_unavailable_reason = search_unavailable_reason
         self.settings = settings
 
+        #: The run's audit trail. Every emit commits before it publishes, so a client
+        #: that reconnects can always replay the event it just saw (plan 11.2).
+        self.events = EventRecorder(session, run.id)
+
         self.plan: Plan | None = None
         self.steps_run = 0
         self.tokens_in = 0
@@ -162,6 +191,15 @@ class WorkflowEngine:
         self._clock_start = time.monotonic()
         self.run.started_at = datetime.now(UTC)
         await self.session.commit()
+        await self.events.emit(
+            EventType.RUN_STARTED,
+            message="run started",
+            metadata={
+                "trigger": self.run.trigger,
+                "run_number": self.run.run_number,
+                "budgets": self.budgets.as_dict(),
+            },
+        )
 
         try:
             graph = self._build_graph()
@@ -250,6 +288,16 @@ class WorkflowEngine:
         self.plan = plan
         self.run.plan_json = plan.model_dump()
         self.warnings = [*self.warnings, *masking_warnings]
+        await self.events.emit(
+            EventType.PLAN_CREATED,
+            message="the orchestrator planned the task",
+            metadata={
+                "steps": planned_nodes(plan),
+                "revision_rounds": plan.max_revision_rounds,
+                "implemented": sorted(IMPLEMENTED_NODES),
+            },
+            step_id=step.id,
+        )
 
         await self._complete_step(
             step,
@@ -299,6 +347,16 @@ class WorkflowEngine:
         except Exception as exc:
             await self._fail_step(step, exc)
             raise
+
+        for call in result.tool_calls:
+            # Per query, including the ones that came back empty: a search that returned
+            # nothing is exactly what a reader of the monitor needs to see.
+            await self.events.emit(
+                EventType.TOOL_CALLED,
+                message=f"searched: {call.query}",
+                metadata={"query": call.query, "results": call.result_count},
+                step_id=step.id,
+            )
 
         await self._persist_sources(step, result.sources)
 
@@ -381,26 +439,49 @@ class WorkflowEngine:
 
         self.steps_run += 1
         if self.steps_run > self.budgets.max_steps:
-            raise EngineError(
+            await self._refuse(
                 ErrorCode.STEP_BUDGET_EXCEEDED,
                 f"run exceeded its budget of {self.budgets.max_steps} steps "
                 f"before starting {step_key!r}",
+                step_key=step_key,
             )
 
         if self.tokens_out >= self.budgets.max_tokens_per_workflow:
-            raise EngineError(
+            await self._refuse(
                 ErrorCode.BUDGET_EXCEEDED,
                 f"run reached its ceiling of {self.budgets.max_tokens_per_workflow} "
                 "output tokens",
+                step_key=step_key,
             )
 
         elapsed = time.monotonic() - self._clock_start
         if elapsed > self.budgets.max_wallclock_seconds:
-            raise EngineError(
+            await self._refuse(
                 ErrorCode.TIMEOUT,
                 f"run exceeded its wallclock budget of "
                 f"{self.budgets.max_wallclock_seconds}s before starting {step_key!r}",
+                step_key=step_key,
             )
+
+    async def _refuse(
+        self, code: ErrorCode, message: str, *, step_key: str
+    ) -> None:
+        """Record why the run stopped, then raise.
+
+        The event matters as much as the exception: a run that dies on a budget gate with
+        no line in its log is indistinguishable from one that crashed.
+        """
+        await self.events.emit(
+            EventType.BUDGET_EXCEEDED,
+            message=message,
+            metadata={
+                "step_key": step_key,
+                "error_code": code.value,
+                "steps_run": self.steps_run,
+                "tokens_out": self.tokens_out,
+            },
+        )
+        raise EngineError(code, message)
 
     def _mask_plan(self, plan: Plan) -> tuple[Plan, list[str]]:
         """Turn off optional branches this build cannot execute.
@@ -456,6 +537,12 @@ class WorkflowEngine:
         self.session.add(step)
         await self.session.commit()
         await self.session.refresh(step)
+        await self.events.emit(
+            EventType.STEP_STARTED,
+            message=f"{agent_name} started",
+            metadata={"step_key": step_key, "agent": agent_name, "attempt": 1},
+            step_id=step.id,
+        )
         return step
 
     async def _complete_step(
@@ -480,9 +567,56 @@ class WorkflowEngine:
         self.fallback_used = self.fallback_used or result.fallback_triggered
 
         await self.session.commit()
+
+        await self.events.emit(
+            EventType.STEP_COMPLETED,
+            message=f"{step.agent_name} finished",
+            metadata={
+                "step_key": step.step_key,
+                "provider": step.provider_type,
+                "model": step.model_name,
+                "tokens_in": step.tokens_in,
+                "tokens_out": step.tokens_out,
+                "latency_ms": step.latency_ms,
+                **{
+                    key: value
+                    for key, value in (
+                        ("source_count", len(output_json.get("source_ids") or ())),
+                        ("queries", output_json.get("queries")),
+                        ("citations", output_json.get("citations")),
+                    )
+                    if value
+                },
+            },
+            step_id=step.id,
+        )
+        if result.fallback_triggered:
+            # Fallback is never silent: the reason goes on the record and into the
+            # stream, where the monitor shows it next to the step it affected.
+            await self.events.emit(
+                EventType.PROVIDER_SWITCHED,
+                message="the fallback provider answered this step",
+                metadata={
+                    "step_key": step.step_key,
+                    "reason": result.fallback_reason,
+                    "provider": result.provider_type,
+                    "model": result.model_name,
+                },
+                step_id=step.id,
+            )
+
         if self.tokens_out > self.budgets.max_tokens_per_workflow:
             # Raised after the step is persisted, so the ceiling is visible in the run
             # record rather than only in a log line.
+            await self.events.emit(
+                EventType.BUDGET_EXCEEDED,
+                message=(
+                    f"run passed its ceiling of {self.budgets.max_tokens_per_workflow} "
+                    f"output tokens during {step.step_key!r}"
+                ),
+                metadata={"tokens_out": self.tokens_out},
+                step_id=step.id,
+            )
             raise EngineError(
                 ErrorCode.BUDGET_EXCEEDED,
                 f"run passed its ceiling of {self.budgets.max_tokens_per_workflow} "
@@ -509,6 +643,16 @@ class WorkflowEngine:
             step.error_code = ErrorCode.INTERNAL.value
             step.error_message = f"{type(exc).__name__}: {exc}"
         await self.session.commit()
+        await self.events.emit(
+            EventType.STEP_FAILED,
+            message=step.error_message,
+            metadata={
+                "step_key": step.step_key,
+                "error_code": step.error_code,
+                "attempt": step.attempt,
+            },
+            step_id=step.id,
+        )
 
     async def _with_retries(self, step: WorkflowStep, call):
         """Retry transient failures on the same step row, never a new one.
@@ -527,6 +671,17 @@ class WorkflowEngine:
                     raise
                 step.attempt = attempt + 1
                 await self.session.commit()
+                await self.events.emit(
+                    EventType.STEP_RETRYING,
+                    message=f"retrying {step.step_key} after {exc.error_class.value}",
+                    metadata={
+                        "step_key": step.step_key,
+                        "attempt": attempt + 1,
+                        "of": attempts,
+                        "error_class": exc.error_class.value,
+                    },
+                    step_id=step.id,
+                )
                 logger.info(
                     "retrying step %s after %s (attempt %s/%s)",
                     step.step_key,
@@ -611,6 +766,27 @@ class WorkflowEngine:
             self.run.error_message = message
 
         await self.session.commit()
+
+        terminal_event = {
+            RunStatus.COMPLETED: EventType.RUN_COMPLETED,
+            RunStatus.FAILED: EventType.RUN_FAILED,
+            RunStatus.CANCELLED: EventType.RUN_CANCELLED,
+        }.get(status)
+        if terminal_event is not None:
+            await self.events.emit(
+                terminal_event,
+                message=message or f"run {status.value}",
+                metadata={
+                    "status": status.value,
+                    "error_code": error_code.value if error_code is not None else None,
+                    "tokens_in": self.run.tokens_in,
+                    "tokens_out": self.run.tokens_out,
+                    "fallback_used": self.run.fallback_used,
+                    "duration_ms": int((time.monotonic() - self._clock_start) * 1000),
+                    "warnings": self.warnings,
+                },
+            )
+
         logger.info(
             "run %s finished as %s (%s in / %s out tokens)",
             self.run.id,

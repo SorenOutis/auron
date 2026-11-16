@@ -19,6 +19,7 @@ from app.agents.common import (
     AGENT_VERSION,
     AgentError,
     AgentResult,
+    ToolCall,
     complete_structured,
     screen_for_injection,
     wrap_sources,
@@ -103,15 +104,20 @@ async def research(
     query = plan.objective_restated.strip() or objective.strip()
     collected: list[SearchResult] = []
     queries: list[str] = []
+    tool_calls: list[ToolCall] = []
 
     try:
         queries.append(query)
-        collected.extend(await search.search(query, limit=min(max_sources, 6)))
+        found = await search.search(query, limit=min(max_sources, 6))
+        collected.extend(found)
+        tool_calls.append(ToolCall(query=query, result_count=len(found)))
 
         if len(collected) < _MIN_USEFUL_SOURCES and _MAX_QUERIES > 1:
             narrower = f"{query} data statistics report"
             queries.append(narrower)
-            collected.extend(await search.search(narrower, limit=min(max_sources, 6)))
+            found = await search.search(narrower, limit=min(max_sources, 6))
+            collected.extend(found)
+            tool_calls.append(ToolCall(query=narrower, result_count=len(found)))
     except SearchError as exc:
         raise AgentError(
             ErrorCode.SEARCH_UNAVAILABLE,
@@ -163,6 +169,7 @@ async def research(
     result.warnings = [*result.warnings, *warnings]
     result.sources = sources
     result.queries = queries
+    result.tool_calls = tool_calls
     return result
 
 

@@ -88,7 +88,13 @@ body {
   }
 
   .btn-primary {
-    @apply border-ember bg-ember text-ink-950 hover:border-ember hover:bg-ember hover:text-ink-950 disabled:hover:bg-ember;
+    @apply border-ember bg-ember text-ink-950 hover:border-ember hover:bg-ember hover:text-ink-950;
+  }
+
+  /* A disabled primary is not an action, so it drops the accent entirely rather than
+     becoming a muddy filled block that still reads as the thing to click. */
+  .btn-primary:disabled {
+    @apply border-ink-700 bg-transparent text-ink-500 hover:bg-transparent hover:text-ink-500;
   }
 
   .btn-danger {

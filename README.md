@@ -10,8 +10,9 @@ Full specification: [`auron_project_plan.md`](./auron_project_plan.md).
 
 ## Status
 
-Phases 0–2 are complete, and **Phase 3** (orchestration core and the first vertical
-slice) is implemented. Phase 4 (live monitoring and SSE) is next.
+Phases 0–4 are complete: the provider layer, the orchestration core, and live
+monitoring with replay, cancellation, history, and export. Phase 5 (Analyst, Fact
+Checker, Reviewer) is next.
 
 | Area | State |
 |---|---|
@@ -33,12 +34,16 @@ slice) is implemented. Phase 4 (live monitoring and SSE) is next.
 | LangGraph orchestration (Orchestrator → Research → Writer) | Done |
 | Budgets, retries, cooperative cancellation, orphan recovery | Done |
 | Workflow create/run/read API + workflow page | Done |
+| Event log (`agent_events`) + in-process bus | Done |
+| SSE stream with `Last-Event-ID` replay | Done, 13 end-to-end tests |
+| Live monitor: activity log, progress against the plan | Done |
+| Markdown and JSON export | Done |
+| Run history across workflows | Done |
 | Analyst, Fact Checker, Reviewer, revisions | Not started — Phase 5 |
-| SSE event stream, history, export | Not started — Phase 4 |
 | Deployment, evaluation, docs | Not started — Phases 6–7 |
 
-**Backend:** 211 offline tests + 36 live-database integration tests pass.
-**Frontend:** 32 component tests pass, TypeScript build clean.
+**Backend:** 239 offline tests + 49 live-database integration tests pass.
+**Frontend:** 40 component tests pass, TypeScript build clean.
 Neither suite touches the network.
 
 ### What a run does today
@@ -48,6 +53,15 @@ an Orchestrator plans the task against a fixed graph, a Research step retrieves 
 through the search tool and labels them `S1..Sn`, and a Writer drafts the deliverable
 citing only those labels. Every step records the provider row, model, tokens, latency,
 retry count, and any fallback switch.
+
+### Watching a run
+
+Every step writes rows to `agent_events` as it happens, and
+`GET /api/runs/{id}/events` streams them as SSE. The stream is a convenience, not the
+record: reconnecting with `Last-Event-ID` replays from the database, a client that falls
+behind is told to `resync` instead of being handed a gap, and the page refetches the run
+record on every terminal event. `GET /api/runs/{id}/export?format=md|json` produces a
+document — the JSON one includes the event log, so an export is auditable on its own.
 
 Two things are deliberately loud rather than silent:
 

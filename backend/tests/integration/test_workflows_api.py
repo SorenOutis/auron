@@ -5,211 +5,47 @@ task on its own connection, so it cannot see rows sitting in a rolled-back outer
 transaction — testing the real path means writing real rows and cleaning them up
 afterwards by deleting the account (every table cascades from `users`).
 
+The stack itself lives in `workflow_stack.py`, because the event, export, and history
+tests need the identical fixture.
+
 Everything runs on `FakeProvider` and `FakeSearchProvider` injected through
 `app.workflows.runtime`. Nothing here reaches the network.
 """
 
 from __future__ import annotations
 
-import asyncio
-import json
-import time
 import uuid
-from collections.abc import AsyncIterator
-from dataclasses import dataclass
 from datetime import UTC, datetime
 
 import pytest
-from fastapi import FastAPI
-from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from workflow_stack import (
+    PLAN_JSON,
+    RESEARCH_JSON,
+    WRITER_JSON,
+    Stack,
+)
+from workflow_stack import (
+    create_workflow as _create_workflow,
+)
+from workflow_stack import (
+    start_run as _start_run,
+)
+from workflow_stack import (
+    wait_for_terminal as _wait_for_terminal,
+)
 
-from app.api.deps import get_current_user
 from app.core.security import hash_password
-from app.core.settings import Settings, get_settings
+from app.core.settings import Settings
 from app.db.models import ProviderConfig, User, Workflow, WorkflowRun, WorkflowStep
-from app.db.session import dispose_engine
-from app.main import create_app
 from app.providers.base import ErrorClass
 from app.providers.fake import FakeProvider
 from app.search.base import SearchError
 from app.search.fake import FakeSearchProvider
 from app.services.workflows import execute_run, recover_orphaned_runs
 from app.workflows import runtime
-from app.workflows.states import TERMINAL_STATUSES
 
 pytestmark = pytest.mark.integration
-
-TERMINAL = {status.value for status in TERMINAL_STATUSES}
-
-PLAN_JSON = json.dumps(
-    {
-        "objective_restated": "Explain nitrate levels in Riverdale's water supply.",
-        "include_analysis": True,
-        "include_fact_check": True,
-        "include_review": True,
-        "output_format": "markdown",
-        "max_revision_rounds": 2,
-        "notes": "Accuracy carries consequences here.",
-    }
-)
-RESEARCH_JSON = json.dumps(
-    {
-        "summary": "Sources agree nitrate averages 4.1 mg/L, below the limit.",
-        "findings": [
-            {
-                "claim": "Average nitrate was 4.1 mg/L in 2025.",
-                "source_ids": ["S1"],
-                "confidence": "high",
-            },
-            {
-                "claim": "Buffer strips cut runoff by roughly a third.",
-                "source_ids": ["S2"],
-                "confidence": "medium",
-            },
-        ],
-        "warnings": [],
-        "status": "completed",
-    }
-)
-WRITER_JSON = json.dumps(
-    {
-        "title": "Nitrate in Riverdale's water",
-        "markdown": "# Nitrate in Riverdale's water\n\nAverage nitrate was 4.1 mg/L [S1]. "
-        "Buffer strips reduce runoff [S2].\n",
-        "warnings": [],
-        "status": "completed",
-    }
-)
-
-
-@dataclass
-class Stack:
-    settings: Settings
-    app: FastAPI
-    maker: async_sessionmaker[AsyncSession]
-    user: User
-    primary: ProviderConfig
-    fallback: ProviderConfig | None
-    engine: object
-
-    def client(self, user: User | None = None) -> AsyncClient:
-        self.app.dependency_overrides[get_current_user] = lambda: user or self.user
-        return AsyncClient(transport=ASGITransport(app=self.app), base_url="http://test")
-
-
-@pytest.fixture
-async def stack() -> AsyncIterator[Stack]:
-    settings = get_settings()
-    engine = create_async_engine(settings.database_url)
-    maker = async_sessionmaker(engine, expire_on_commit=False)
-
-    async with maker() as session:
-        user = User(
-            id=uuid.uuid4(),
-            name="Workflow Owner",
-            email=f"wf-{uuid.uuid4().hex[:8]}@auron.local",
-            password_hash=hash_password("unused"),
-        )
-        primary = ProviderConfig(
-            user_id=user.id,
-            provider_type="openai",
-            display_name="Primary",
-            base_url="https://primary.invalid/v1",
-            model_name="primary-model",
-            is_enabled=True,
-            is_default=True,
-        )
-        fallback = ProviderConfig(
-            user_id=user.id,
-            provider_type="ollama",
-            display_name="Backup",
-            base_url="http://backup.invalid:11434",
-            model_name="backup-model",
-            is_enabled=True,
-            # Only eligible because a probe verified structured output (plan 6.3).
-            last_test_at=datetime.now(UTC),
-            last_test_ok=True,
-            last_test_capabilities_json={"structured_output": True},
-        )
-        # Flush the account first: the providers carry a plain `user_id` rather than a
-        # relationship, so SQLAlchemy has no dependency edge to order the inserts by.
-        session.add(user)
-        await session.flush()
-        session.add_all([primary, fallback])
-        await session.commit()
-        await session.refresh(user)
-        await session.refresh(primary)
-        await session.refresh(fallback)
-
-    def provider_factory(config: ProviderConfig, _settings: Settings) -> FakeProvider:
-        return FakeProvider(
-            config_id=config.id,
-            provider_type="openai" if config.provider_type == "openai" else "ollama",
-            model_name=config.model_name,
-            responses=[PLAN_JSON, RESEARCH_JSON, WRITER_JSON],
-        )
-
-    runtime.set_factories(provider=provider_factory, search=lambda _s: FakeSearchProvider())
-
-    app = create_app(settings, seed=False)
-    app.dependency_overrides[get_settings] = lambda: settings
-
-    try:
-        yield Stack(
-            settings=settings,
-            app=app,
-            maker=maker,
-            user=user,
-            primary=primary,
-            fallback=fallback,
-            engine=engine,
-        )
-    finally:
-        async with maker() as session:
-            await session.execute(delete(User).where(User.id == user.id))
-            await session.commit()
-        runtime.reset_factories()
-        # `app.db.session` caches its engine in an lru_cache, and the engine is bound to
-        # the event loop that created it. Without this, the next test's background task
-        # reuses connections from this test's (now closed) loop and asyncpg raises
-        # "Event loop is closed" during teardown.
-        await dispose_engine()
-        await engine.dispose()
-
-
-async def _create_workflow(client: AsyncClient, **overrides) -> dict:
-    payload = {
-        "title": "Explain Riverdale nitrate",
-        "objective": "Explain nitrate levels in Riverdale's water supply and what drives them.",
-        "instructions": None,
-        **overrides,
-    }
-    response = await client.post("/api/workflows", json=payload)
-    assert response.status_code == 201, response.text
-    return response.json()
-
-
-async def _start_run(client: AsyncClient, workflow_id: str, key: str | None = None, **body):
-    return await client.post(
-        f"/api/workflows/{workflow_id}/run",
-        headers={"Idempotency-Key": key or str(uuid.uuid4())},
-        json=body or None,
-    )
-
-
-async def _wait_for_terminal(client: AsyncClient, run_id: str, budget_s: float = 20.0) -> dict:
-    deadline = time.monotonic() + budget_s
-    last: dict = {}
-    while time.monotonic() < deadline:
-        response = await client.get(f"/api/runs/{run_id}")
-        assert response.status_code == 200, response.text
-        last = response.json()
-        if last["status"] in TERMINAL:
-            return last
-        await asyncio.sleep(0.02)
-    raise AssertionError(f"run did not terminate in {budget_s}s; last state: {last.get('status')}")
 
 
 # --- the happy path -------------------------------------------------------
