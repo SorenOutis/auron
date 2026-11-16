@@ -77,8 +77,142 @@ WRITER_JSON = json.dumps(
     }
 )
 
+ANALYSIS_JSON = json.dumps(
+    {
+        "summary": "The sources agree on the level and on the main driver.",
+        "themes": [
+            {
+                "title": "Nitrate is below the limit but not by much",
+                "detail": "The measured average sits under the regulatory ceiling.",
+                "source_ids": ["S1"],
+            },
+            {
+                "title": "Runoff is the driver",
+                "detail": "Buffer strips measurably reduce what reaches the river.",
+                "source_ids": ["S2"],
+            },
+        ],
+        "contradictions": [],
+        "gaps": [
+            {
+                "description": "No source covers treatment costs",
+                "why_it_matters": "A reader cannot judge what remediation would cost",
+            }
+        ],
+        "warnings": [],
+        "status": "completed",
+    }
+)
+#: A second draft, used when a test lets the reviewer ask for a revision.
+REVISED_WRITER_JSON = json.dumps(
+    {
+        "title": "Nitrate in Riverdale's water",
+        "markdown": "# Nitrate in Riverdale's water\n\nAverage nitrate was 4.1 mg/L [S1], "
+        "below the regulatory limit. Buffer strips reduce runoff by roughly a third [S2]. "
+        "The available sources do not cover treatment costs.\n",
+        "warnings": [],
+        "status": "completed",
+    }
+)
+FACT_CHECK_JSON = json.dumps(
+    {
+        "summary": "Both cited claims are supported by the sources they cite.",
+        "claims": [
+            {
+                "claim": "Average nitrate was 4.1 mg/L",
+                "verdict": "supported",
+                "source_ids": ["S1"],
+                "rationale": "The water report states the average.",
+            },
+            {
+                "claim": "Buffer strips reduce runoff",
+                "verdict": "supported",
+                "source_ids": ["S2"],
+                "rationale": "The groundwater study measured the reduction.",
+            },
+        ],
+        "warnings": [],
+    }
+)
+REVIEW_APPROVE_JSON = json.dumps(
+    {
+        "verdict": "approve",
+        "summary": "The objective is met and the claims carry citations.",
+        "revision_notes": [],
+        "warnings": [],
+        "status": "completed",
+    }
+)
+REVISE_JSON = json.dumps(
+    {
+        "verdict": "revise",
+        "summary": "The draft omits what the evidence does not cover.",
+        "revision_notes": ["State explicitly that treatment costs are not covered."],
+        "warnings": [],
+        "status": "completed",
+    }
+)
+REJECT_JSON = json.dumps(
+    {
+        "verdict": "reject",
+        "summary": "The sources do not address the objective at all.",
+        "revision_notes": [],
+        "warnings": [],
+        "status": "completed",
+    }
+)
 
-class GatedProvider(FakeProvider):
+
+class ScriptedProvider(FakeProvider):
+    """Replies chosen by the schema the agent asked for, not by call order.
+
+    A FIFO queue stops describing a run the moment the graph revisits a node: a revision
+    consumes the writer's reply a second time and every later reply shifts by one. Keying
+    on the requested schema makes the fixture say *what each agent says* instead of *when
+    it says it*, which is what these tests are actually about.
+    """
+
+    def __init__(
+        self,
+        *,
+        script: dict[str, str | list[str]] | None = None,
+        **kwargs,
+    ) -> None:
+        super().__init__(**kwargs)
+        source = script if script is not None else DEFAULT_SCRIPT
+        self.script: dict[str, list[str]] = {
+            name: (list(value) if isinstance(value, list) else [value])
+            for name, value in source.items()
+        }
+        self.used: dict[str, int] = {}
+
+    def reply_for(self, schema_name: str | None) -> str | None:
+        replies = self.script.get(schema_name or "")
+        if not replies:
+            return None
+        index = min(self.used.get(schema_name or "", 0), len(replies) - 1)
+        self.used[schema_name or ""] = index + 1
+        return replies[index]
+
+    async def complete(self, messages, *, schema=None, **kwargs) -> ModelResponse:
+        reply = self.reply_for(schema.__name__ if schema else None)
+        if reply is not None:
+            # Feed the base class exactly one reply so its own accounting still applies.
+            self.responses = [reply]
+        return await super().complete(messages, schema=schema, **kwargs)
+
+
+DEFAULT_SCRIPT: dict[str, str | list[str]] = {
+    "Plan": PLAN_JSON,
+    "ResearchOutput": RESEARCH_JSON,
+    "AnalysisOutput": ANALYSIS_JSON,
+    "WriterOutput": WRITER_JSON,
+    "FactCheckOutput": FACT_CHECK_JSON,
+    "ReviewOutput": REVIEW_APPROVE_JSON,
+}
+
+
+class GatedProvider(ScriptedProvider):
     """A fake provider that blocks until the test releases it.
 
     Needed to observe a stream *while a run is genuinely in progress*: without a gate the
@@ -163,12 +297,11 @@ async def stack_lifecycle(
 
     built: list[object] = []
 
-    def default_factory(config: ProviderConfig, _settings: Settings) -> FakeProvider:
-        provider = FakeProvider(
+    def default_factory(config: ProviderConfig, _settings: Settings) -> ScriptedProvider:
+        provider = ScriptedProvider(
             config_id=config.id,
             provider_type="openai" if config.provider_type == "openai" else "ollama",
             model_name=config.model_name,
-            responses=[PLAN_JSON, RESEARCH_JSON, WRITER_JSON],
         )
         built.append(provider)
         return provider
@@ -244,9 +377,17 @@ async def wait_for_terminal(
 
 
 __all__ = [
+    "ANALYSIS_JSON",
+    "DEFAULT_SCRIPT",
+    "FACT_CHECK_JSON",
     "GatedProvider",
     "PLAN_JSON",
+    "REJECT_JSON",
+    "REVISE_JSON",
+    "REVIEW_APPROVE_JSON",
+    "REVISED_WRITER_JSON",
     "RESEARCH_JSON",
+    "ScriptedProvider",
     "Stack",
     "TERMINAL",
     "WRITER_JSON",

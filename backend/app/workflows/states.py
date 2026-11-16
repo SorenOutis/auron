@@ -47,6 +47,9 @@ TRIGGERS: tuple[str, ...] = ("initial", "revision", "rerun", "retry")
 
 STEP_STATUSES: tuple[str, ...] = ("pending", "running", "completed", "failed", "skipped")
 
+#: The reviewer's three verdicts, and no others (plan 5.6).
+REVIEW_VERDICTS: tuple[str, ...] = ("approve", "revise", "reject")
+
 
 #: Declared transitions. A run may only move along these edges.
 TRANSITIONS: dict[RunStatus, frozenset[RunStatus]] = {
@@ -73,8 +76,17 @@ TRANSITIONS: dict[RunStatus, frozenset[RunStatus]] = {
             RunStatus.CANCELLED,
         }
     ),
+    # A fact check can be the last node: with review switched off by the plan, a
+    # finding still has to be able to end the run (plan 5.6).
     RunStatus.FACT_CHECKING: frozenset(
-        {RunStatus.REVIEWING, RunStatus.WRITING, RunStatus.FAILED, RunStatus.CANCELLED}
+        {
+            RunStatus.REVIEWING,
+            RunStatus.WRITING,
+            RunStatus.COMPLETED,
+            RunStatus.COMPLETED_WITH_FINDINGS,
+            RunStatus.FAILED,
+            RunStatus.CANCELLED,
+        }
     ),
     RunStatus.REVIEWING: frozenset(
         {
@@ -137,6 +149,7 @@ class EventType(StrEnum):
 
     RUN_STARTED = "run.started"
     RUN_COMPLETED = "run.completed"
+    RUN_COMPLETED_WITH_FINDINGS = "run.completed_with_findings"
     RUN_FAILED = "run.failed"
     RUN_CANCELLED = "run.cancelled"
     RUN_CANCEL_REQUESTED = "run.cancel_requested"
@@ -152,6 +165,13 @@ class EventType(StrEnum):
     PROVIDER_SWITCHED = "provider.switched"
     BUDGET_EXCEEDED = "budget.exceeded"
 
+    # Verification (plan 5.5, 5.6). `findings.recorded` carries the count and the
+    # severities so the monitor can show a check that came back dirty without the
+    # client having to fetch the run.
+    FINDINGS_RECORDED = "findings.recorded"
+    REVIEW_COMPLETED = "review.completed"
+    REVISION_REQUESTED = "revision.requested"
+
 
 EVENT_TYPES: tuple[str, ...] = tuple(event.value for event in EventType)
 
@@ -160,6 +180,7 @@ EVENT_TYPES: tuple[str, ...] = tuple(event.value for event in EventType)
 TERMINAL_EVENT_TYPES: frozenset[str] = frozenset(
     {
         EventType.RUN_COMPLETED.value,
+        EventType.RUN_COMPLETED_WITH_FINDINGS.value,
         EventType.RUN_FAILED.value,
         EventType.RUN_CANCELLED.value,
     }
