@@ -43,8 +43,10 @@ Neither suite touches the network.
 - [uv](https://docs.astral.sh/uv/) (installed via `winget install astral-sh.uv`)
 - PostgreSQL 17 as a Windows service on port **5432** (service `postgresql-x64-17`)
 - Ollama — optional, only needed to exercise the local provider against a real model
-- Docker — optional; `docker-compose.yml` publishes a second Postgres on **5433** for
-  machines that prefer containers
+- Docker — optional; `docker-compose.yml` publishes a second Postgres on **5433**,
+  bound to loopback, for machines that prefer containers. It authenticates with
+  `trust` because it is a local throwaway instance, so no database password exists in
+  the repository.
 
 ## Quick start
 

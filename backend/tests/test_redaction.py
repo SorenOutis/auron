@@ -8,7 +8,7 @@ from app.core.redaction import REDACTED, is_sensitive_key, mask_secret, redact, 
 def test_redacts_sensitive_keys_at_any_depth():
     payload = {
         "provider": "openai",
-        "api_key": "sk-live-abcdefghijklmnop",
+        "api_key": "sk-placeholder-not-a-real-key",
         "nested": {"authorization": "Bearer abc", "model": "gpt-4o-mini"},
         "steps": [{"name": "research", "secret": "hunter2", "tokens": 12}],
     }
@@ -24,19 +24,21 @@ def test_redacts_sensitive_keys_at_any_depth():
 
 
 def test_redaction_does_not_mutate_the_original():
-    payload = {"api_key": "sk-live-abcdefghijklmnop"}
+    payload = {"api_key": "sk-placeholder-not-a-real-key"}
 
     redact(payload)
 
-    assert payload["api_key"] == "sk-live-abcdefghijklmnop"
+    assert payload["api_key"] == "sk-placeholder-not-a-real-key"
 
 
 def test_redacts_tokens_embedded_in_free_text():
-    text = "calling with Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig now"
+    # A low-entropy fixture on purpose: it still matches the bearer-token pattern the
+    # redactor looks for, but it must not look like a credential to a secret scanner.
+    text = "calling with Authorization: Bearer notarealtoken0000 now"
 
     cleaned = redact_text(text)
 
-    assert "eyJhbGciOiJIUzI1NiJ9" not in cleaned
+    assert "notarealtoken0000" not in cleaned
     assert REDACTED in cleaned
 
 
@@ -49,10 +51,10 @@ def test_is_sensitive_key_matching():
 
 
 def test_mask_secret_keeps_only_a_suffix():
-    masked = mask_secret("sk-proj-0123456789abcdef4f2a")
+    masked = mask_secret("sk-placeholder-not-a-real-key-4f2a")
 
     assert masked == "***...4f2a"
-    assert "0123456789" not in masked
+    assert "placeholder" not in masked
 
 
 def test_short_secrets_are_fully_masked():

@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from app.providers.base import ErrorClass, ProviderError
 from app.providers.openai_compat import OpenAICompatibleProvider
 
-API_KEY = "sk-test-key-0123456789"
+API_KEY = "sk-placeholder-test-key"
 
 
 def build(handler, **kwargs) -> OpenAICompatibleProvider:
