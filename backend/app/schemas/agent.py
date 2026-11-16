@@ -91,6 +91,103 @@ class WriterOutput(BaseModel):
     warnings: list[str] = Field(default_factory=list)
 
 
+class AnalysisTheme(BaseModel):
+    title: str = Field(description="A short name for the theme")
+    detail: str = Field(description="What the sources say about it, in two or three sentences")
+    source_ids: list[str] = Field(default_factory=list, description="Labels such as ['S1']")
+
+
+class Contradiction(BaseModel):
+    claim_a: str = Field(description="One side of the disagreement")
+    claim_b: str = Field(description="The other side")
+    source_ids: list[str] = Field(default_factory=list)
+    resolution: str = Field(
+        default="", description="Which is better supported, or why it cannot be settled"
+    )
+
+
+class Gap(BaseModel):
+    description: str = Field(description="What the sources do not establish")
+    why_it_matters: str = Field(default="", description="What a reader cannot conclude without it")
+
+
+class AnalysisOutput(BaseModel):
+    """The Analyst's structured interpretation of the research (plan 5.3).
+
+    Deliberately has no `findings` field: restating the research is the researcher's job,
+    and a second unstructured claim list would be a second place for unsupported claims
+    to enter the pipeline.
+    """
+
+    agent: Literal["analyst"] = "analyst"
+    status: Literal["completed"] = "completed"
+    summary: str = Field(description="What the evidence means overall, in a few sentences")
+    themes: list[AnalysisTheme] = Field(default_factory=list)
+    contradictions: list[Contradiction] = Field(default_factory=list)
+    gaps: list[Gap] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+ClaimVerdict = Literal["supported", "partially_supported", "unsupported", "unverifiable"]
+
+Severity = Literal["high", "medium", "low"]
+
+
+class ClaimCheck(BaseModel):
+    """Stage 2 of the fact check: does the cited source support the claim? (plan 5.5)
+
+    Probabilistic, and labelled as such wherever it is shown. Stage 1 — whether the
+    marker resolves at all — is computed in code and does not depend on this.
+    """
+
+    claim: str = Field(description="A verifiable statement taken from the draft")
+    verdict: ClaimVerdict
+    source_ids: list[str] = Field(default_factory=list, description="What supports or fails it")
+    rationale: str = Field(default="", description="One sentence of justification")
+
+
+class Finding(BaseModel):
+    """A problem a check raised about the draft.
+
+    Findings are constructed in code from what the checks actually observed, never
+    accepted from a model. A model that could file its own findings could also file
+    none, and the run would show a clean check.
+    """
+
+    kind: Literal["citation", "support", "coverage"]
+    severity: Severity
+    detail: str
+    claim: str = ""
+    source_ids: list[str] = Field(default_factory=list)
+
+
+class FactCheckOutput(BaseModel):
+    agent: Literal["fact_checker"] = "fact_checker"
+    summary: str = Field(description="What the check found, in a few sentences")
+    claims: list[ClaimCheck] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+ReviewVerdict = Literal["approve", "revise", "reject"]
+
+
+class ReviewOutput(BaseModel):
+    """The Reviewer's convergence decision (plan 5.6).
+
+    Three verdicts, and only three: `approve` completes the run, `revise` sends the draft
+    back to the Writer once more, `reject` fails the run with `reviewer_rejected`. A
+    fourth option is how these loops stop converging.
+    """
+
+    agent: Literal["reviewer"] = "reviewer"
+    verdict: ReviewVerdict = "approve"
+    summary: str = Field(description="An overall judgement of the deliverable")
+    revision_notes: list[str] = Field(
+        default_factory=list, description="Actionable notes, one per item, for the Writer"
+    )
+    warnings: list[str] = Field(default_factory=list)
+
+
 class CitationReport(BaseModel):
     """Mechanical citation check (plan 5.5 stage 1, 14.5).
 

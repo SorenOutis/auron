@@ -26,6 +26,7 @@ from app.db.models import (
     ProviderConfig,
     User,
     Workflow,
+    WorkflowReview,
     WorkflowRun,
     WorkflowSource,
     WorkflowStep,
@@ -158,8 +159,14 @@ async def list_runs(
 
 async def load_run_bundle(
     session: AsyncSession, user_id: uuid.UUID, run_id: uuid.UUID
-) -> tuple[WorkflowRun, Workflow, list[WorkflowStep], list[WorkflowSource]]:
-    """Everything an export or a stream needs, ownership already checked."""
+) -> tuple[
+    WorkflowRun,
+    Workflow,
+    list[WorkflowStep],
+    list[WorkflowSource],
+    list[WorkflowReview],
+]:
+    """Everything an export, a stream, or the run page needs, ownership checked."""
     run = await get_run(session, user_id, run_id)
     workflow = await session.get(Workflow, run.workflow_id)
     if workflow is None:  # pragma: no cover - cascade deletes runs with workflows
@@ -186,7 +193,18 @@ async def load_run_bundle(
         .scalars()
         .all()
     )
-    return run, workflow, steps, sources
+    reviews = list(
+        (
+            await session.execute(
+                select(WorkflowReview)
+                .where(WorkflowReview.run_id == run.id)
+                .order_by(WorkflowReview.round)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return run, workflow, steps, sources, reviews
 
 
 async def request_cancel(

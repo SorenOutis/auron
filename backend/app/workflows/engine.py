@@ -31,15 +31,30 @@ from langgraph.graph import END, START, StateGraph
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agents import orchestrator, researcher, writer
+from app.agents import analyst, fact_checker, orchestrator, researcher, reviewer, writer
 from app.agents.common import AgentError, AgentResult
 from app.core.errors import ErrorCode
 from app.core.redaction import redact
 from app.core.settings import Settings
-from app.db.models import Workflow, WorkflowRun, WorkflowSource, WorkflowStep
+from app.db.models import (
+    Workflow,
+    WorkflowReview,
+    WorkflowRun,
+    WorkflowSource,
+    WorkflowStep,
+)
 from app.providers.base import ErrorClass, ProviderError
 from app.providers.resolver import ProviderResolver
-from app.schemas.agent import PLANNABLE_NODES, Plan, ResearchOutput
+from app.schemas.agent import (
+    PLANNABLE_NODES,
+    AnalysisOutput,
+    FactCheckOutput,
+    Finding,
+    Plan,
+    ResearchOutput,
+    ReviewOutput,
+    WriterOutput,
+)
 from app.search.base import SearchProvider, SearchResult
 from app.workflows.events import EventRecorder
 from app.workflows.states import (
@@ -54,7 +69,8 @@ logger = logging.getLogger(__name__)
 
 #: Nodes this build can actually execute. A plan that selects an optional node outside
 #: this set is masked rather than allowed to route into a node that does not exist.
-IMPLEMENTED_NODES: frozenset[str] = frozenset()
+#: Phase 5 filled it in; Phase 6+ nodes would be added here, one at a time.
+IMPLEMENTED_NODES: frozenset[str] = frozenset({"analysis", "fact_check", "review"})
 
 
 def planned_nodes(plan: Plan) -> list[str]:
@@ -77,7 +93,10 @@ def planned_nodes(plan: Plan) -> list[str]:
 _AGENT_VERSIONS: dict[str, str] = {
     "orchestrator": orchestrator.VERSION,
     "researcher": researcher.VERSION,
+    "analyst": analyst.VERSION,
     "writer": writer.VERSION,
+    "fact_checker": fact_checker.VERSION,
+    "reviewer": reviewer.VERSION,
 }
 
 _PROVIDER_ERROR_CODES: dict[ErrorClass, ErrorCode] = {
@@ -143,8 +162,21 @@ class Budgets:
 class GraphState(TypedDict, total=False):
     plan: Plan
     research: ResearchOutput
+    analysis: AnalysisOutput
     sources: list[SearchResult]
     warnings: list[str]
+    #: Which draft this is. 0 is the first draft; each revision increments it, and it
+    #: keys the step rows (`writer.r1`) so a revision never overwrites its predecessor.
+    round: int
+    #: The round the last review judged. Kept separately from `round` because the review
+    #: node has already incremented `round` by the time the router reads the state, and
+    #: comparing the incremented value ended the loop one revision early.
+    reviewed_round: int
+    #: The Reviewer's notes from the previous round, passed to the Writer as a list.
+    revision_notes: list[str]
+    #: Everything the fact check said about the current draft.
+    findings: list[Finding]
+    review: ReviewOutput
 
 
 class WorkflowEngine:
@@ -178,6 +210,11 @@ class WorkflowEngine:
         self.events = EventRecorder(session, run.id)
 
         self.plan: Plan | None = None
+        #: Findings still open at the end of the run. Non-empty means the result is
+        #: deliverable but not clean, which is `completed_with_findings` (plan 5.6).
+        self.findings: list[Finding] = []
+        self.review_verdict: str | None = None
+        self.revision_rounds = 0
         self.steps_run = 0
         self.tokens_in = 0
         self.tokens_out = 0
@@ -225,7 +262,7 @@ class WorkflowEngine:
                 RunStatus.FAILED, ErrorCode.INTERNAL, f"{type(exc).__name__}: {exc}"
             )
         else:
-            await self._finish(RunStatus.COMPLETED, None, None)
+            await self._finish(self._final_status(), None, None)
 
     # --- graph ----------------------------------------------------------------
 
@@ -233,24 +270,71 @@ class WorkflowEngine:
         builder = StateGraph(GraphState)
         builder.add_node("orchestrator", self._orchestrator_node)
         builder.add_node("research", self._research_node)
+        builder.add_node("analysis", self._analysis_node)
         builder.add_node("writer", self._writer_node)
+        builder.add_node("fact_check", self._fact_check_node)
+        builder.add_node("review", self._review_node)
 
         builder.add_edge(START, "orchestrator")
-        # Conditional rather than fixed: when the optional nodes land in Phase 5 they
-        # are added above and this routing reads the plan. Today both paths lead to
-        # research, and `_mask_plan` has already forced the branches off.
+        # Planning precedes research, so the plan is settled before any node routes on
+        # it: a plan cannot be edited halfway through the graph.
+        builder.add_edge("orchestrator", "research")
+        # Analysis sits between research and writing: it interprets findings that have
+        # already been validated, so it has nothing to do before research exists.
         builder.add_conditional_edges(
-            "orchestrator", self._next_after_plan, {"research": "research"}
+            "research", self._next_after_research, {"analysis": "analysis", "writer": "writer"}
         )
-        builder.add_edge("research", "writer")
-        builder.add_edge("writer", END)
+        builder.add_edge("analysis", "writer")
+        builder.add_conditional_edges(
+            "writer",
+            self._next_after_writer,
+            {"fact_check": "fact_check", "review": "review", END: END},
+        )
+        builder.add_conditional_edges(
+            "fact_check",
+            self._next_after_fact_check,
+            {"review": "review", END: END},
+        )
+        # The only back edge in the graph, and it is bounded by the round counter
+        # rather than by anything the model says.
+        builder.add_conditional_edges(
+            "review", self._next_after_review, {"writer": "writer", END: END}
+        )
         return builder.compile()
 
-    def _next_after_plan(self, state: GraphState) -> str:
-        plan = state.get("plan")
-        if plan is not None and "analysis" in IMPLEMENTED_NODES and plan.include_analysis:
+    def _next_after_research(self, state: GraphState) -> str:
+        plan = state.get("plan") or self.plan
+        if plan is not None and plan.include_analysis:
             return "analysis"
-        return "research"
+        return "writer"
+
+    def _next_after_writer(self, state: GraphState) -> str:
+        plan = state.get("plan") or self.plan
+        assert plan is not None
+        if plan.include_fact_check:
+            return "fact_check"
+        if plan.include_review:
+            return "review"
+        return END
+
+    def _next_after_fact_check(self, state: GraphState) -> str:
+        plan = state.get("plan") or self.plan
+        assert plan is not None
+        return "review" if plan.include_review else END
+
+    def _next_after_review(self, state: GraphState) -> str:
+        review = state.get("review")
+        plan = state.get("plan") or self.plan
+        assert plan is not None
+        if review is None or review.verdict != "revise":
+            return END
+        # The ceiling lives here, not in the prompt: a reviewer that wants a fourth pass
+        # cannot have one, and the run ends as `completed_with_findings` instead of
+        # looping until the budget gate kills it.
+        current_round = state.get("reviewed_round", 0)
+        if current_round >= min(plan.max_revision_rounds, self.budgets.max_revision_rounds):
+            return END
+        return "writer"
 
     # --- nodes ----------------------------------------------------------------
 
@@ -376,9 +460,9 @@ class WorkflowEngine:
         await self.session.commit()
         return {"research": output, "sources": result.sources}
 
-    async def _writer_node(self, state: GraphState) -> GraphState:
-        await self._gate("writer")
-        await self._enter(RunStatus.WRITING)
+    async def _analysis_node(self, state: GraphState) -> GraphState:
+        await self._gate("analysis")
+        await self._enter(RunStatus.ANALYZING)
 
         plan = state.get("plan") or self.plan
         research_output = state.get("research")
@@ -386,8 +470,8 @@ class WorkflowEngine:
         assert plan is not None and research_output is not None
 
         step = await self._begin_step(
-            "writer.r0",
-            "writer",
+            "analysis",
+            "analyst",
             {
                 "objective": self.workflow.objective,
                 "plan": plan.model_dump(),
@@ -397,7 +481,7 @@ class WorkflowEngine:
         try:
             result = await self._with_retries(
                 step,
-                lambda: writer.write_draft(
+                lambda: analyst.analyze(
                     self.resolver,
                     objective=self.workflow.objective,
                     instructions=self.workflow.instructions,
@@ -411,7 +495,69 @@ class WorkflowEngine:
             await self._fail_step(step, exc)
             raise
 
-        markdown = getattr(result.output, "markdown", "")
+        output = result.output
+        assert isinstance(output, AnalysisOutput)
+        self.warnings = [*self.warnings, *result.warnings]
+        await self._complete_step(
+            step,
+            result,
+            {
+                "analysis": output.model_dump(),
+                "themes": len(output.themes),
+                "contradictions": len(output.contradictions),
+                "gaps": len(output.gaps),
+                "warnings": result.warnings,
+            },
+        )
+        await self.session.commit()
+        return {"analysis": output}
+
+    async def _writer_node(self, state: GraphState) -> GraphState:
+        await self._gate("writer")
+        await self._enter(RunStatus.WRITING)
+
+        plan = state.get("plan") or self.plan
+        research_output = state.get("research")
+        analysis_output = state.get("analysis")
+        sources = state.get("sources") or []
+        round_number = state.get("round", 0)
+        revision_notes = state.get("revision_notes") or []
+        assert plan is not None and research_output is not None
+
+        step_key = f"writer.r{round_number}"
+        step = await self._begin_step(
+            step_key,
+            "writer",
+            {
+                "objective": self.workflow.objective,
+                "plan": plan.model_dump(),
+                "source_ids": [source.source_id for source in sources],
+                "round": round_number,
+                "revision_notes": revision_notes,
+            },
+        )
+        try:
+            result = await self._with_retries(
+                step,
+                lambda: writer.write_draft(
+                    self.resolver,
+                    objective=self.workflow.objective,
+                    instructions=self.workflow.instructions,
+                    plan=plan,
+                    research_output=research_output,
+                    sources=sources,
+                    max_tokens=self.budgets.max_tokens_per_call,
+                    revision_notes=revision_notes,
+                    analysis_output=analysis_output,
+                ),
+            )
+        except Exception as exc:
+            await self._fail_step(step, exc)
+            raise
+
+        output = result.output
+        assert isinstance(output, WriterOutput)
+        markdown = output.markdown
         self.run.final_output = markdown
         self.warnings = [*self.warnings, *result.warnings]
 
@@ -420,8 +566,9 @@ class WorkflowEngine:
             step,
             result,
             {
-                "title": getattr(result.output, "title", ""),
+                "title": output.title,
                 "markdown": markdown,
+                "round": round_number,
                 "warnings": result.warnings,
                 "citations": (
                     citation_report.model_dump() if citation_report is not None else None
@@ -429,7 +576,196 @@ class WorkflowEngine:
             },
         )
         await self.session.commit()
-        return {}
+        return {"draft": markdown}
+
+    async def _fact_check_node(self, state: GraphState) -> GraphState:
+        await self._gate("fact_check")
+        await self._enter(RunStatus.FACT_CHECKING)
+
+        plan = state.get("plan") or self.plan
+        sources = state.get("sources") or []
+        markdown = state.get("draft") or self.run.final_output or ""
+        round_number = state.get("round", 0)
+        assert plan is not None
+
+        step = await self._begin_step(
+            f"fact_check.r{round_number}",
+            "fact_checker",
+            {
+                "objective": self.workflow.objective,
+                "round": round_number,
+                "source_ids": [source.source_id for source in sources],
+            },
+        )
+        try:
+            result = await self._with_retries(
+                step,
+                lambda: fact_checker.check_draft(
+                    self.resolver,
+                    objective=self.workflow.objective,
+                    markdown=markdown,
+                    sources=sources,
+                    max_tokens=self.budgets.max_tokens_per_call,
+                ),
+            )
+        except Exception as exc:
+            await self._fail_step(step, exc)
+            raise
+
+        output = result.output
+        assert isinstance(output, FactCheckOutput)
+        findings = result.findings
+        self.findings = findings
+        self.run.findings_json = [finding.model_dump() for finding in findings]
+        self.warnings = [*self.warnings, *result.warnings]
+
+        mechanical = [finding for finding in findings if finding.kind == "citation"]
+        await self._complete_step(
+            step,
+            result,
+            {
+                "fact_check": output.model_dump(),
+                "claims": [claim.model_dump() for claim in output.claims],
+                "findings": [finding.model_dump() for finding in findings],
+                "findings_high": len([f for f in findings if f.severity == "high"]),
+                # Labelled in the record the same way it is labelled in the UI: the
+                # citation count is mechanical, the claim verdicts are a model's opinion.
+                "mechanical_findings": len(mechanical),
+                "summary": fact_checker.claims_summary(output),
+                "warnings": result.warnings,
+                "round": round_number,
+            },
+        )
+        await self.session.commit()
+
+        if findings:
+            await self.events.emit(
+                EventType.FINDINGS_RECORDED,
+                message=(
+                    f"the fact check raised {len(findings)} "
+                    f"finding{'s' if len(findings) != 1 else ''}"
+                ),
+                metadata={
+                    "round": round_number,
+                    "count": len(findings),
+                    "high": len([f for f in findings if f.severity == "high"]),
+                    "medium": len([f for f in findings if f.severity == "medium"]),
+                    "low": len([f for f in findings if f.severity == "low"]),
+                    "mechanical": len(mechanical),
+                    "kinds": sorted({finding.kind for finding in findings}),
+                },
+                step_id=step.id,
+            )
+        return {"findings": findings}
+
+    async def _review_node(self, state: GraphState) -> GraphState:
+        await self._gate("review")
+        await self._enter(RunStatus.REVIEWING)
+
+        plan = state.get("plan") or self.plan
+        markdown = state.get("draft") or self.run.final_output or ""
+        findings = state.get("findings") or []
+        round_number = state.get("round", 0)
+        assert plan is not None
+
+        step = await self._begin_step(
+            f"review.r{round_number}",
+            "reviewer",
+            {
+                "objective": self.workflow.objective,
+                "round": round_number,
+                "findings": [finding.model_dump() for finding in findings],
+                "max_revision_rounds": self.budgets.max_revision_rounds,
+            },
+        )
+        try:
+            result = await self._with_retries(
+                step,
+                lambda: reviewer.review_draft(
+                    self.resolver,
+                    objective=self.workflow.objective,
+                    instructions=self.workflow.instructions,
+                    plan=plan,
+                    markdown=markdown,
+                    findings=findings,
+                    round_number=round_number,
+                    max_rounds=min(plan.max_revision_rounds, self.budgets.max_revision_rounds),
+                    max_tokens=self.budgets.max_tokens_per_call,
+                ),
+            )
+        except Exception as exc:
+            await self._fail_step(step, exc)
+            raise
+
+        output = result.output
+        assert isinstance(output, ReviewOutput)
+
+        # One row per round, append-only: a rejected draft is not erased by the round
+        # that replaced it, because the revision history is part of the result (plan 5.6).
+        self.session.add(
+            WorkflowReview(
+                run_id=self.run.id,
+                reviewer_agent="reviewer",
+                status=output.verdict,
+                feedback=list(output.revision_notes),
+                round=round_number,
+            )
+        )
+        self.review_verdict = output.verdict
+        self.warnings = [*self.warnings, *result.warnings]
+
+        await self._complete_step(
+            step,
+            result,
+            {
+                "verdict": output.verdict,
+                "summary": output.summary,
+                "revision_notes": output.revision_notes,
+                "warnings": result.warnings,
+                "round": round_number,
+            },
+        )
+        await self.session.commit()
+
+        await self.events.emit(
+            EventType.REVIEW_COMPLETED,
+            message=f"the reviewer returned {output.verdict}",
+            metadata={
+                "round": round_number,
+                "verdict": output.verdict,
+                "notes": len(output.revision_notes),
+            },
+            step_id=step.id,
+        )
+
+        if output.verdict == "reject":
+            # Plan 5.6: reject fails the run rather than delivering something the
+            # reviewer judged unusable. The reason is carried, not swallowed.
+            raise EngineError(
+                ErrorCode.REVIEWER_REJECTED,
+                "the reviewer rejected the draft: " + (output.summary or "no reason given"),
+            )
+
+        if output.verdict == "revise":
+            self.revision_rounds = round_number + 1
+            await self.events.emit(
+                EventType.REVISION_REQUESTED,
+                message=f"revision round {round_number + 1} requested",
+                metadata={
+                    "round": round_number + 1,
+                    "of": min(plan.max_revision_rounds, self.budgets.max_revision_rounds),
+                    "notes": output.revision_notes,
+                },
+                step_id=step.id,
+            )
+            return {
+                "review": output,
+                "reviewed_round": round_number,
+                "round": round_number + 1,
+                "revision_notes": output.revision_notes,
+            }
+
+        return {"review": output, "reviewed_round": round_number}
 
     # --- budget, cancellation, state -----------------------------------------
 
@@ -720,6 +1056,19 @@ class WorkflowEngine:
 
     # --- completion -----------------------------------------------------------
 
+    def _final_status(self) -> RunStatus:
+        """Complete, or complete with findings.
+
+        The distinction is the whole point of Phase 5: a run that delivered something
+        usable but did not survive verification must not look like a clean success, and
+        it must not look like a failure either. `completed_with_findings` is the honest
+        third answer (plan 5.6).
+        """
+        blocking = [finding for finding in self.findings if finding.severity in ("high", "medium")]
+        if blocking or self.review_verdict == "revise":
+            return RunStatus.COMPLETED_WITH_FINDINGS
+        return RunStatus.COMPLETED
+
     async def _finish(
         self, status: RunStatus, error_code: ErrorCode | None, message: str | None
     ) -> None:
@@ -769,6 +1118,7 @@ class WorkflowEngine:
 
         terminal_event = {
             RunStatus.COMPLETED: EventType.RUN_COMPLETED,
+            RunStatus.COMPLETED_WITH_FINDINGS: EventType.RUN_COMPLETED_WITH_FINDINGS,
             RunStatus.FAILED: EventType.RUN_FAILED,
             RunStatus.CANCELLED: EventType.RUN_CANCELLED,
         }.get(status)
@@ -784,6 +1134,9 @@ class WorkflowEngine:
                     "fallback_used": self.run.fallback_used,
                     "duration_ms": int((time.monotonic() - self._clock_start) * 1000),
                     "warnings": self.warnings,
+                    "findings": len(self.findings),
+                    "review_verdict": self.review_verdict,
+                    "revision_rounds": self.revision_rounds,
                 },
             )
 

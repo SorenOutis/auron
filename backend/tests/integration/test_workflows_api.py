@@ -20,9 +20,7 @@ from datetime import UTC, datetime
 import pytest
 from sqlalchemy import delete, select
 from workflow_stack import (
-    PLAN_JSON,
-    RESEARCH_JSON,
-    WRITER_JSON,
+    ScriptedProvider,
     Stack,
 )
 from workflow_stack import (
@@ -70,20 +68,32 @@ async def test_full_run_completes_with_provider_attribution(stack: Stack):
     assert "[S1]" in run["final_output"]
 
     # Every step names the provider row and model that produced it.
-    assert [step["step_key"] for step in run["steps"]] == ["orchestrator", "research", "writer.r0"]
+    assert [step["step_key"] for step in run["steps"]] == [
+        "orchestrator",
+        "research",
+        "analysis",
+        "writer.r0",
+        "fact_check.r0",
+        "review.r0",
+    ]
     for step in run["steps"]:
         assert step["status"] == "completed"
         assert step["provider_config_id"] == str(stack.primary.id)
         assert step["model_name"] == "primary-model"
         assert step["agent_version"]
 
-    # The plan is persisted, and its optional branches are masked because this build
-    # does not implement them yet — recorded, not silently dropped.
-    assert run["plan_json"]["include_fact_check"] is False
+    # The plan is persisted, and every branch it asks for now runs.
+    assert run["plan_json"]["include_fact_check"] is True
+    assert run["plan_json"]["include_review"] is True
     orchestrator_step = run["steps"][0]
-    assert any(
-        "does not implement" in warning for warning in orchestrator_step["output_json"]["warnings"]
-    )
+    assert orchestrator_step["output_json"]["implemented_nodes"] == [
+        "analysis",
+        "fact_check",
+        "review",
+    ]
+    # The fact check came back clean, so the run is a plain success.
+    assert run["findings"] == []
+    assert [review["verdict"] for review in run["reviews"]] == ["approve"]
 
     # Sources are Auron's, numbered by Auron, hashed for audit.
     assert [source["source_id"] for source in run["sources"]] == ["S1", "S2", "S3", "S4"]
@@ -93,7 +103,7 @@ async def test_full_run_completes_with_provider_attribution(stack: Stack):
         assert source["source_metadata_json"]["characters"] > 0
 
     # Citation audit ran in code, not by asking a model.
-    writer_step = run["steps"][-1]
+    writer_step = next(step for step in run["steps"] if step["agent_name"] == "writer")
     citations = writer_step["output_json"]["citations"]
     assert citations["markers"] == ["S1", "S2"]
     assert citations["unknown"] == []
@@ -278,10 +288,9 @@ async def test_schema_failure_fails_the_run_and_keeps_the_raw_reply(stack: Stack
 async def test_primary_outage_falls_back_and_records_it(stack: Stack):
     def provider_factory(config: ProviderConfig, _settings: Settings) -> FakeProvider:
         model = "primary-model" if config.model_name == "primary-model" else "backup-model"
-        return FakeProvider(
+        return ScriptedProvider(
             config_id=config.id,
             model_name=model,
-            responses=[PLAN_JSON, RESEARCH_JSON, WRITER_JSON],
             # Only the primary is down, and only for its first call.
             fail_with=ErrorClass.CONNECTION,
             fail_times=1 if model == "primary-model" else 0,
@@ -306,10 +315,9 @@ async def test_primary_outage_falls_back_and_records_it(stack: Stack):
 
 async def test_transient_failure_retries_the_same_step_without_duplicating_it(stack: Stack):
     def flaky(config: ProviderConfig, _settings: Settings) -> FakeProvider:
-        return FakeProvider(
+        return ScriptedProvider(
             config_id=config.id,
             model_name=config.model_name,
-            responses=[PLAN_JSON, RESEARCH_JSON, WRITER_JSON],
             fail_with=ErrorClass.CONNECTION,
             fail_times=1,
         )
@@ -329,6 +337,7 @@ async def test_transient_failure_retries_the_same_step_without_duplicating_it(st
     # A retry updates the row; the (run_id, step_key) unique constraint proves it.
     keys = [step["step_key"] for step in run["steps"]]
     assert len(keys) == len(set(keys))
+    assert len(keys) == 6
 
 
 async def test_ineligible_fallback_is_not_used(stack: Stack):
@@ -340,10 +349,9 @@ async def test_ineligible_fallback_is_not_used(stack: Stack):
         await session.commit()
 
     def provider_factory(config: ProviderConfig, _settings: Settings) -> FakeProvider:
-        return FakeProvider(
+        return ScriptedProvider(
             config_id=config.id,
             model_name=config.model_name,
-            responses=[PLAN_JSON, RESEARCH_JSON, WRITER_JSON],
             fail_with=ErrorClass.CONNECTION,
             fail_times=10 if config.id == stack.primary.id else 0,
         )
@@ -471,5 +479,14 @@ async def test_steps_are_written_once_per_key(stack: Stack):
             )
         ).scalars().all()
 
-    assert len(steps) == 3
-    assert {step.step_key for step in steps} == {"orchestrator", "research", "writer.r0"}
+    # Six nodes, one row each: the unique (run_id, step_key) constraint proves a
+    # retried or revisited node never inserts a second row.
+    assert len(steps) == 6
+    assert {step.step_key for step in steps} == {
+        "orchestrator",
+        "research",
+        "analysis",
+        "writer.r0",
+        "fact_check.r0",
+        "review.r0",
+    }

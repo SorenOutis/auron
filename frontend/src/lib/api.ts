@@ -251,11 +251,33 @@ export interface RunHistory {
   next_cursor: string | null
 }
 
+export type FindingSeverity = 'high' | 'medium' | 'low'
+export type FindingKind = 'citation' | 'support' | 'coverage'
+export type ReviewVerdict = 'approve' | 'revise' | 'reject'
+
+export interface RunFinding {
+  kind: FindingKind
+  severity: FindingSeverity
+  detail: string
+  claim: string
+  source_ids: string[]
+}
+
+export interface RunReview {
+  round: number
+  verdict: ReviewVerdict
+  reviewer_agent: string
+  feedback: string[]
+  created_at: string
+}
+
 export interface RunDetail extends WorkflowRunSummary {
   plan_json: Record<string, unknown> | null
   final_output: string | null
   steps: WorkflowStep[]
   sources: WorkflowSource[]
+  findings: RunFinding[]
+  reviews: RunReview[]
 }
 
 export interface WorkflowDetail extends Workflow {

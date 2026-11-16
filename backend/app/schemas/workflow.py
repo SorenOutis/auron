@@ -107,11 +107,41 @@ class RunSummaryOut(BaseModel):
     cancel_requested_at: datetime | None = None
 
 
+class FindingOut(BaseModel):
+    """A check's finding, in the shape the engine stored it.
+
+    `kind` distinguishes a mechanical citation failure from a model's judgement about
+    support (plan 5.5), so a client can render the two differently — one is a fact about
+    the draft, the other is an opinion about it.
+    """
+
+    kind: str
+    severity: str
+    detail: str
+    claim: str = ""
+    source_ids: list[str] = Field(default_factory=list)
+
+
+class ReviewOut(BaseModel):
+    """One reviewer verdict, per round (plan 5.6)."""
+
+    round: int
+    verdict: str
+    reviewer_agent: str
+    feedback: list[str] = Field(default_factory=list)
+    created_at: datetime
+
+
 class RunDetailOut(RunSummaryOut):
     plan_json: dict[str, Any] | None
     final_output: str | None
     steps: list[StepOut]
     sources: list[SourceOut]
+    #: Findings still open when the run finished. Non-empty with status `completed`
+    #: would be a contradiction, which is why `completed_with_findings` exists.
+    findings: list[FindingOut] = Field(default_factory=list)
+    #: Every verdict this run received, in round order.
+    reviews: list[ReviewOut] = Field(default_factory=list)
 
 
 class EventOut(BaseModel):

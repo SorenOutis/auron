@@ -17,7 +17,7 @@ from app.agents.common import (
 )
 from app.providers.base import Message
 from app.providers.resolver import ProviderResolver
-from app.schemas.agent import Plan, ResearchOutput, WriterOutput
+from app.schemas.agent import AnalysisOutput, Plan, ResearchOutput, WriterOutput
 from app.search.base import SearchResult
 
 WRITER_SYSTEM = """
@@ -48,6 +48,29 @@ Rules:
 """.strip()
 
 
+def _analysis_block(analysis: AnalysisOutput | None) -> str:
+    """The Analyst's interpretation, framed as guidance rather than as new facts."""
+    if analysis is None:
+        return ""
+    themes = "\n".join(
+        f"- {theme.title}: {theme.detail} [{', '.join(theme.source_ids) or 'no source'}]"
+        for theme in analysis.themes
+    )
+    gaps = "\n".join(f"- {gap.description}" for gap in analysis.gaps)
+    contradictions = "\n".join(
+        f"- {item.claim_a} vs {item.claim_b}: {item.resolution or 'unresolved'}"
+        for item in analysis.contradictions
+    )
+    return (
+        "\n\nAnalysis of the evidence (structure the document around this where it "
+        "helps; it adds no new facts):\n"
+        f"Summary: {analysis.summary.strip()}\n"
+        f"Themes:\n{themes or '- (none)'}"
+        + (f"\nContradictions between sources:\n{contradictions}" if contradictions else "")
+        + (f"\nGaps a reader should know about:\n{gaps}" if gaps else "")
+    )
+
+
 def _revision_block(revision_notes: list[str]) -> str:
     if not revision_notes:
         return ""
@@ -68,6 +91,7 @@ async def write_draft(
     sources: list[SearchResult],
     max_tokens: int,
     revision_notes: list[str] | None = None,
+    analysis_output: AnalysisOutput | None = None,
     temperature: float = 0.3,
 ) -> AgentResult:
     findings = "\n".join(
@@ -82,6 +106,7 @@ async def write_draft(
         f"Findings:\n{findings or '- (none)'}\n\n"
         f"{wrap_sources(sources)}\n\n"
         f"Requested format: {plan.output_format}"
+        + _analysis_block(analysis_output)
         + (f"\n\nAdditional instructions:\n{instructions.strip()}" if instructions else "")
         + _revision_block(revision_notes or [])
         + "\n\nWrite the deliverable now."

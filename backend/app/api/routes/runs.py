@@ -25,11 +25,13 @@ from sqlalchemy import select
 
 from app.api.deps import AppSettings, CurrentUser, DbSession
 from app.core.errors import AuronError, ErrorCode
-from app.db.models import WorkflowRun, WorkflowSource, WorkflowStep
+from app.db.models import WorkflowReview, WorkflowRun, WorkflowSource, WorkflowStep
 from app.db.session import get_sessionmaker
 from app.schemas.workflow import (
     CancelOut,
     EventOut,
+    FindingOut,
+    ReviewOut,
     RunDetailOut,
     RunHistoryItem,
     RunHistoryOut,
@@ -91,13 +93,26 @@ async def list_runs(
 
 @router.get("/runs/{run_id}", response_model=RunDetailOut)
 async def get_run(run_id: uuid.UUID, user: CurrentUser, session: DbSession) -> RunDetailOut:
-    run, _workflow, steps, sources = await service.load_run_bundle(session, user.id, run_id)
+    run, _workflow, steps, sources, reviews = await service.load_run_bundle(
+        session, user.id, run_id
+    )
     return RunDetailOut(
         **RunSummaryOut.model_validate(run).model_dump(),
         plan_json=run.plan_json,
         final_output=run.final_output,
         steps=[StepOut.model_validate(step) for step in steps],
         sources=[SourceOut.model_validate(source) for source in sources],
+        findings=[FindingOut(**finding) for finding in (run.findings_json or [])],
+        reviews=[
+            ReviewOut(
+                round=review.round,
+                verdict=review.status,
+                reviewer_agent=review.reviewer_agent,
+                feedback=list(review.feedback or []),
+                created_at=review.created_at,
+            )
+            for review in reviews
+        ],
     )
 
 
@@ -278,7 +293,10 @@ def _unique(values) -> list[str]:
 
 
 def _run_payload(
-    run: WorkflowRun, steps: list[WorkflowStep], sources: list[WorkflowSource]
+    run: WorkflowRun,
+    steps: list[WorkflowStep],
+    sources: list[WorkflowSource],
+    reviews: list[WorkflowReview],
 ) -> dict:
     """The run as a plain dict, assembled once and used by both export formats."""
     citation_report = None
@@ -311,6 +329,17 @@ def _run_payload(
         "plan_json": run.plan_json,
         "warnings": warnings,
         "citation_report": citation_report,
+        "findings": list(run.findings_json or []),
+        "reviews": [
+            {
+                "round": review.round,
+                "verdict": review.status,
+                "reviewer_agent": review.reviewer_agent,
+                "feedback": list(review.feedback or []),
+                "created_at": _iso(review.created_at),
+            }
+            for review in reviews
+        ],
     }
 
 
@@ -322,7 +351,7 @@ async def export_run(
     format: str = Query(default="md", pattern="^(md|json)$"),
 ) -> Response:
     """The finished run as Markdown or as the full JSON record (plan 9.4)."""
-    run, workflow, steps, sources = await service.load_run_bundle(
+    run, workflow, steps, sources, reviews = await service.load_run_bundle(
         session, user.id, run_id
     )
 
@@ -334,7 +363,7 @@ async def export_run(
         "status": workflow.status,
         "created_at": _iso(workflow.created_at),
     }
-    run_payload = _run_payload(run, steps, sources)
+    run_payload = _run_payload(run, steps, sources, reviews)
     step_payloads = [
         {
             "id": str(step.id),
@@ -384,6 +413,8 @@ async def export_run(
             steps=step_payloads,
             sources=source_payloads,
             events=[EventOut(**serialize(event)).model_dump(mode="json") for event in events],
+            findings=run_payload["findings"],
+            reviews=run_payload["reviews"],
         )
         return JSONResponse(body, headers={"Content-Disposition": disposition})
 
@@ -392,6 +423,8 @@ async def export_run(
         run=run_payload,
         steps=step_payloads,
         sources=source_payloads,
+        findings=run_payload["findings"],
+        reviews=run_payload["reviews"],
     )
     return Response(
         markdown,

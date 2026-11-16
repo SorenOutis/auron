@@ -10,9 +10,8 @@ Full specification: [`auron_project_plan.md`](./auron_project_plan.md).
 
 ## Status
 
-Phases 0–4 are complete: the provider layer, the orchestration core, and live
-monitoring with replay, cancellation, history, and export. Phase 5 (Analyst, Fact
-Checker, Reviewer) is next.
+Phases 0–5 are complete: the provider layer, the orchestration core, live monitoring,
+and the review and verification chain. Phase 6 (evaluation and hardening) is next.
 
 | Area | State |
 |---|---|
@@ -39,11 +38,16 @@ Checker, Reviewer) is next.
 | Live monitor: activity log, progress against the plan | Done |
 | Markdown and JSON export | Done |
 | Run history across workflows | Done |
-| Analyst, Fact Checker, Reviewer, revisions | Not started — Phase 5 |
+| Analyst: themes, contradictions, gaps | Done |
+| Fact checker, two stages: mechanical then model | Done, 7 tests |
+| Reviewer with three verdicts, bounded revisions | Done, 4 tests |
+| `completed_with_findings` as a real outcome | Done |
+| Findings and verdicts in the UI, export, and API | Done |
+| Human approval pause | Not started — Phase 5b |
 | Deployment, evaluation, docs | Not started — Phases 6–7 |
 
-**Backend:** 239 offline tests + 49 live-database integration tests pass.
-**Frontend:** 40 component tests pass, TypeScript build clean.
+**Backend:** 250 offline tests + 57 live-database integration tests pass.
+**Frontend:** 43 component tests pass, TypeScript build clean.
 Neither suite touches the network.
 
 ### What a run does today
@@ -53,6 +57,30 @@ an Orchestrator plans the task against a fixed graph, a Research step retrieves 
 through the search tool and labels them `S1..Sn`, and a Writer drafts the deliverable
 citing only those labels. Every step records the provider row, model, tokens, latency,
 retry count, and any fallback switch.
+
+### What "reviewed" means here
+
+Five agents, and only two of them are allowed to change what the reader sees:
+
+```
+orchestrator → research → analyst → writer → fact check → reviewer
+                            ↑                                  |
+                            └────────── revise (≤ 2) ──────────┘
+```
+
+The fact check is deliberately two different things. **Stage one is code**: every `[S7]`
+in the draft is resolved against the source rows this run actually stored, so a citation
+that does not exist is a finding no model can talk away. **Stage two is a model**: it
+reads each claim next to the source it cites and says whether that source supports it,
+which is a judgement and is labelled as one wherever it appears.
+
+The reviewer returns `approve`, `revise`, or `reject` and nothing else. `revise` sends
+the draft back to the writer with its notes as a structured list, up to
+`max_revision_rounds`. Reaching the limit is not success and not failure: the run ends as
+**`completed_with_findings`**, the deliverable ships, and every unresolved finding stays
+attached to the run, the page, and the export. A model that approves past a high-severity
+finding has its verdict changed to `revise` in code — the mechanical check outranks the
+opinion.
 
 ### Watching a run
 

@@ -27,7 +27,7 @@ from pydantic import BaseModel, ValidationError
 from app.core.errors import ErrorCode
 from app.providers.base import Message, ModelResponse, ProviderError
 from app.providers.resolver import ProviderResolver, ProviderSwitch
-from app.schemas.agent import CitationReport
+from app.schemas.agent import CitationReport, Finding, ReviewOutput
 from app.search.base import SearchResult
 
 #: Bumped when a prompt changes materially. Stored per step so a run record can be
@@ -104,6 +104,11 @@ class AgentResult:
     #: Per-query outcome, so the monitor can show what the tool actually did rather than
     #: a single "researched" line that hides a search returning nothing.
     tool_calls: list[ToolCall] = field(default_factory=list)
+    #: Set by the fact check and review steps: problems with the draft, built in code
+    #: from what the checks observed (see `schemas.agent.Finding`).
+    findings: list[Finding] = field(default_factory=list)
+    #: Set by the reviewer step only.
+    review: ReviewOutput | None = None
     #: Set by the writer step: the mechanical citation audit (plan 5.5 stage 1).
     citation_report: CitationReport | None = None
 

@@ -344,11 +344,21 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
   const active = run !== null && isActive(run.status)
   const cancelRequested = run?.cancel_requested_at != null
   const finishedSteps = run?.steps.filter((step) => step.status === 'completed').length ?? 0
-  const warnings = run?.steps.flatMap((step) => {
-    const output = step.output_json as { warnings?: unknown } | null
-    const list = output?.warnings
-    return Array.isArray(list) ? list.filter((item): item is string => typeof item === 'string') : []
-  })
+  // Deduplicated, order preserved: a revision round repeats the same warning, and the
+  // list is meant to be read, not counted.
+  const warnings = run
+    ? [
+        ...new Set(
+          run.steps.flatMap((step) => {
+            const output = step.output_json as { warnings?: unknown } | null
+            const list = output?.warnings
+            return Array.isArray(list)
+              ? list.filter((item): item is string => typeof item === 'string')
+              : []
+          }),
+        ),
+      ]
+    : undefined
 
   return (
     <div className="space-y-10">
@@ -409,6 +419,19 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
           >
             {error}
           </p>
+        )}
+
+        {run !== null && run.status === 'completed_with_findings' && (
+          <div className="mt-4 border-l-2 border-rust pl-3">
+            <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-rust">
+              Delivered with {run.findings.length} unresolved finding
+              {run.findings.length === 1 ? '' : 's'}
+            </p>
+            <p className="mt-1 text-[12px] leading-relaxed text-ink-300">
+              The checks did not clear this result. Read the verification section below before
+              relying on it.
+            </p>
+          </div>
         )}
 
         {run !== null && run.error_code !== null && (
@@ -589,6 +612,101 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
               <article className="mt-3 max-w-[68ch] border-t border-ink-800 pt-5 text-[14px] leading-[1.75]">
                 <Markdown source={run.final_output} />
               </article>
+            </section>
+          )}
+
+          {(run.findings.length > 0 || run.reviews.length > 0) && (
+            <section aria-labelledby="verification-heading">
+              <div className="flex items-baseline justify-between">
+                <h2 id="verification-heading" className="label-micro">
+                  Verification
+                </h2>
+                <span className="font-mono text-[10px] text-ink-600">
+                  {run.reviews.length} review{run.reviews.length === 1 ? '' : 's'}
+                </span>
+              </div>
+
+              <ul className="mt-2 divide-y divide-ink-800 border-t border-ink-800">
+                {run.reviews.map((review) => (
+                  <li key={review.round} className="flex flex-wrap items-baseline gap-x-4 py-2.5">
+                    <span className="font-mono text-[11px] text-ink-500">round {review.round}</span>
+                    {/* A verdict is a status, so it carries a glyph and a word: the tone
+                        alone would not survive a monochrome screen or a reader who cannot
+                        distinguish moss from rust. */}
+                    <span className="flex items-center gap-2">
+                      <span
+                        className={`glyph ${
+                          review.verdict === 'approve'
+                            ? 'glyph-ok'
+                            : review.verdict === 'reject'
+                              ? 'glyph-bad'
+                              : 'glyph-warn'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span
+                        className={`font-mono text-[11px] ${
+                          review.verdict === 'approve'
+                            ? 'text-moss'
+                            : review.verdict === 'reject'
+                              ? 'text-rust'
+                              : 'text-ochre'
+                        }`}
+                      >
+                        {review.verdict}
+                      </span>
+                    </span>
+                    <span className="min-w-0 flex-1 text-[12px] leading-relaxed text-ink-400">
+                      {review.feedback.length > 0
+                        ? review.feedback.join(' · ')
+                        : review.verdict === 'approve'
+                          ? 'no changes requested'
+                          : 'no notes recorded'}
+                    </span>
+                  </li>
+                ))}
+                {run.reviews.length === 0 && (
+                  <li className="py-3 text-[12px] text-ink-500">
+                    This run did not reach the review step.
+                  </li>
+                )}
+              </ul>
+
+              {run.findings.length > 0 && (
+                <>
+                  <p className="mt-5 text-[11px] leading-relaxed text-ink-500">
+                    Citation findings are mechanical: the label does not exist in this run's
+                    sources. Support findings are a model's judgement about whether a source backs
+                    a claim.
+                  </p>
+                  <ul className="mt-2 divide-y divide-ink-800 border-t border-ink-800">
+                    {run.findings.map((finding, index) => (
+                      <li key={`${finding.kind}-${index}`} className="flex gap-4 py-2.5">
+                        <span
+                          className={`w-16 shrink-0 font-mono text-[10px] uppercase tracking-[0.1em] ${
+                            finding.severity === 'high'
+                              ? 'text-rust'
+                              : finding.severity === 'medium'
+                                ? 'text-ochre'
+                                : 'text-ink-500'
+                          }`}
+                        >
+                          {finding.severity}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-[12px] leading-relaxed text-ink-300">
+                            {finding.detail}
+                          </p>
+                          <p className="mt-0.5 font-mono text-[10px] text-ink-600">
+                            {finding.kind}
+                            {finding.claim !== '' && ` · ${finding.claim}`}
+                          </p>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
             </section>
           )}
 

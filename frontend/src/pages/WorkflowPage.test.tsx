@@ -131,6 +131,16 @@ const RUN: RunDetail = {
       retrieved_at: '2026-01-01T10:00:03Z',
     },
   ],
+  findings: [],
+  reviews: [
+    {
+      round: 0,
+      verdict: 'approve',
+      reviewer_agent: 'reviewer',
+      feedback: [],
+      created_at: '2026-01-01T10:00:04Z',
+    },
+  ],
 }
 
 beforeEach(() => {
@@ -367,5 +377,77 @@ describe('WorkflowPage', () => {
 
     expect(await screen.findByText('cancellation requested')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Cancelling…' })).toBeTruthy()
+  })
+  it('shows the reviewer verdict and its notes per round', async () => {
+    mockedApi.getRun.mockResolvedValue({
+      ...RUN,
+      reviews: [
+        {
+          round: 0,
+          verdict: 'revise' as const,
+          reviewer_agent: 'reviewer',
+          feedback: ['State explicitly that treatment costs are not covered.'],
+          created_at: '2026-01-01T10:00:04Z',
+        },
+        {
+          round: 1,
+          verdict: 'approve' as const,
+          reviewer_agent: 'reviewer',
+          feedback: [],
+          created_at: '2026-01-01T10:00:09Z',
+        },
+      ],
+    })
+
+    render(<WorkflowPage workflowId="w1" />)
+
+    expect(await screen.findByText('round 0')).toBeTruthy()
+    expect(screen.getByText('revise')).toBeTruthy()
+    expect(
+      screen.getByText('State explicitly that treatment costs are not covered.'),
+    ).toBeTruthy()
+    expect(screen.getByText('no changes requested')).toBeTruthy()
+  })
+
+  it('reports a finished run that did not clear verification', async () => {
+    mockedApi.getRun.mockResolvedValue({
+      ...RUN,
+      status: 'completed_with_findings',
+      findings: [
+        {
+          kind: 'citation' as const,
+          severity: 'high' as const,
+          detail: "the draft cites [S7], which is not one of this run's sources",
+          claim: '',
+          source_ids: ['S7'],
+        },
+      ],
+      reviews: [
+        {
+          round: 0,
+          verdict: 'revise' as const,
+          reviewer_agent: 'reviewer',
+          feedback: ['resolve the unresolved citation or support problem'],
+          created_at: '2026-01-01T10:00:04Z',
+        },
+      ],
+    })
+
+    render(<WorkflowPage workflowId="w1" />)
+
+    expect(await screen.findByText('Delivered with 1 unresolved finding')).toBeTruthy()
+    // The severity and the mechanical/probabilistic distinction are words on the page,
+    // not tones of colour: a reader who cannot see the colour still gets the judgement.
+    expect(screen.getByText('high')).toBeTruthy()
+    // The finding's kind is labelled on its own line, separate from the detail.
+    expect(screen.getByText(/^citation$/)).toBeTruthy()
+    expect(screen.getByText(/not one of this run's sources/)).toBeTruthy()
+  })
+
+  it('marks a plain success without a verification warning', async () => {
+    render(<WorkflowPage workflowId="w1" />)
+
+    await screen.findByText("Nitrate in Riverdale's water")
+    expect(screen.queryByText(/unresolved finding/)).toBeNull()
   })
 })

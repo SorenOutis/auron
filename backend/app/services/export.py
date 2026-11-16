@@ -80,6 +80,8 @@ def render_markdown(
     run: dict[str, Any],
     steps: list[dict[str, Any]],
     sources: list[dict[str, Any]],
+    findings: list[dict[str, Any]] | None = None,
+    reviews: list[dict[str, Any]] | None = None,
 ) -> str:
     lines: list[str] = []
     add = lines.append
@@ -134,6 +136,45 @@ def render_markdown(
     else:
         add("_No sources were retrieved._")
     add("")
+
+    if findings:
+        add("## Verification findings")
+        add("")
+        add(
+            "Raised by the checks on this run. Citation findings are mechanical; support "
+            "findings are a model's judgement about whether a source backs a claim."
+        )
+        add("")
+        add("| Severity | Kind | Finding |")
+        add("|---|---|---|")
+        for finding in findings:
+            add(
+                "| "
+                + " | ".join(
+                    _cell(value)
+                    for value in (
+                        finding.get("severity"),
+                        finding.get("kind"),
+                        finding.get("detail"),
+                    )
+                )
+                + " |"
+            )
+        add("")
+
+    if reviews:
+        add("## Review history")
+        add("")
+        for review in reviews:
+            add(
+                f"- Round {review.get('round')}: **{review.get('verdict')}**"
+                + (
+                    " — " + "; ".join(review.get("feedback") or [])
+                    if review.get("feedback")
+                    else ""
+                )
+            )
+        add("")
 
     citation = run.get("citation_report") or {}
     if citation:
@@ -193,6 +234,8 @@ def render_json(
     steps: list[dict[str, Any]],
     sources: list[dict[str, Any]],
     events: list[dict[str, Any]] | None = None,
+    findings: list[dict[str, Any]] | None = None,
+    reviews: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """The full record, as the plan asks: steps, sources, and usage included."""
     return {
@@ -203,4 +246,8 @@ def render_json(
         "steps": steps,
         "sources": sources,
         "events": events or [],
+        # Findings and verdicts are part of the record, not decoration: an export that
+        # dropped them would turn a `completed_with_findings` run into a clean one.
+        "findings": findings or [],
+        "reviews": reviews or [],
     }

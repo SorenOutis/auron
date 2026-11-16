@@ -38,6 +38,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base
 from app.workflows.states import (
     EVENT_TYPES,
+    REVIEW_VERDICTS,
     RUN_STATUSES,
     STEP_STATUSES,
     TRIGGERS,
@@ -120,6 +121,13 @@ class WorkflowRun(Base):
 
     final_output: Mapped[str | None] = mapped_column(Text)
 
+    #: Findings still open when the run finished (plan 5.6). Written by the fact check and
+    #: left in place on the run rather than only on a step, because this is what decides
+    #: `completed_with_findings` and what the UI shows as a warning banner.
+    findings_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON, nullable=False, default=list, server_default=text("'[]'")
+    )
+
     tokens_in: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default=text("0")
     )
@@ -160,6 +168,9 @@ class WorkflowRun(Base):
     )
     events: Mapped[list[AgentEvent]] = relationship(
         back_populates="run", cascade="all, delete-orphan", order_by="AgentEvent.id"
+    )
+    reviews: Mapped[list[WorkflowReview]] = relationship(
+        back_populates="run", cascade="all, delete-orphan", order_by="WorkflowReview.round"
     )
 
     __table_args__ = (
@@ -314,4 +325,42 @@ class AgentEvent(Base):
         CheckConstraint(_in_clause("event_type", EVENT_TYPES), name="event_type_valid"),
         # The replay query: WHERE run_id = ? AND id > ? ORDER BY id.
         Index("ix_agent_events_run_id_id", "run_id", "id"),
+    )
+
+
+class WorkflowReview(Base):
+    """One reviewer decision, per round (plan 10 `workflow_reviews`).
+
+    Append-only like the event log: a revision round does not edit the verdict that
+    caused it. The table is what makes "the reviewer asked for two revisions" auditable
+    after the fact rather than a claim in a summary.
+    """
+
+    __tablename__ = "workflow_reviews"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workflow_runs.id", ondelete="CASCADE"), nullable=False
+    )
+    reviewer_agent: Mapped[str] = mapped_column(
+        String(50), nullable=False, default="reviewer", server_default=text("'reviewer'")
+    )
+    #: approve | revise | reject — the three verdicts from plan 5.6, and no others.
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    #: Structured revision notes, not prose: the writer receives this list directly.
+    feedback: Mapped[list[str]] = mapped_column(
+        JSON, nullable=False, default=list, server_default=text("'[]'")
+    )
+    round: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    run: Mapped[WorkflowRun] = relationship(back_populates="reviews")
+
+    __table_args__ = (
+        CheckConstraint(_in_clause("status", REVIEW_VERDICTS), name="status_valid"),
+        # One verdict per round: a second review of the same draft is a bug, and this
+        # makes it a constraint violation instead of a confusing history.
+        UniqueConstraint("run_id", "round", name="uq_workflow_reviews_run_id_round"),
     )

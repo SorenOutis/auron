@@ -170,10 +170,15 @@ async def test_a_completed_run_records_an_ordered_event_log(stack: Stack):
     completed = [
         event for event in events if event["type"] == "step.completed"
     ]
-    # The writer's key carries its revision ("writer.r0"), so compare on the stem.
-    assert {
-        event["data"]["step_key"].split(".")[0] for event in completed
-    } == {"orchestrator", "research", "writer"}
+    # Step keys carry their revision ("writer.r0"), so compare on the stem.
+    assert {event["data"]["step_key"].split(".")[0] for event in completed} == {
+        "orchestrator",
+        "research",
+        "analysis",
+        "writer",
+        "fact_check",
+        "review",
+    }
     assert all(event["data"].get("model") for event in completed)
 
     # The plan event states the node sequence the run intends to execute; the monitor
@@ -181,11 +186,18 @@ async def test_a_completed_run_records_an_ordered_event_log(stack: Stack):
     plan_event = next(event for event in events if event["type"] == "plan.created")
     planned = plan_event["data"]["steps"]
     assert planned[0] == "orchestrator"
-    assert planned[-1] == "writer"
+    assert planned[-1] == "review"
     assert "research" in planned
-    # Branches this build cannot execute are masked out before the run starts, so they
-    # are not counted in the denominator.
-    assert set(planned) == {"orchestrator", "research", "writer"}
+    # Every branch in the plan is now implemented, so nothing is masked and the
+    # denominator is the whole graph.
+    assert set(planned) == {
+        "orchestrator",
+        "research",
+        "analysis",
+        "writer",
+        "fact_check",
+        "review",
+    }
     assert {event["data"]["step_key"].split(".")[0] for event in completed} == set(
         planned
     )
@@ -460,7 +472,10 @@ async def test_json_export_is_the_full_record(stack: Stack):
     assert [step["step_key"].split(".")[0] for step in body["steps"]] == [
         "orchestrator",
         "research",
+        "analysis",
         "writer",
+        "fact_check",
+        "review",
     ]
     assert body["sources"]
     # The event log travels with the record, so an export is auditable on its own.
