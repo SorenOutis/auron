@@ -132,7 +132,22 @@ class OpenAICompatibleProvider:
         try:
             data = response.json()
             choice = data["choices"][0]
-            text = choice["message"].get("content") or ""
+            message = choice["message"]
+            text = message.get("content") or ""
+            if not text and message.get("tool_calls"):
+                # Some gateways implement `response_format` by attaching their own tools
+                # and letting the model pick one, so a schema request comes back as a tool
+                # call with `content: null`. That is not a JSON failure to shrug at: the
+                # caller asked for an object and got nothing, and the tool name is the only
+                # clue pointing at the gateway's configuration.
+                tool = (message["tool_calls"][0] or {}).get("function") or {}
+                name = tool.get("name") or "unknown"
+                raise ProviderError(
+                    ErrorClass.SCHEMA_VALIDATION,
+                    "the model answered with a tool call instead of content",
+                    provider_type=self.provider_type,
+                    detail=f"tool={name}",
+                )
         except (KeyError, IndexError, ValueError) as exc:
             raise ProviderError(
                 ErrorClass.INVALID_CONFIG,

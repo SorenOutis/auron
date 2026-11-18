@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Literal, Protocol, TypedDict, runtime_checkable
@@ -215,11 +216,25 @@ class ModelProvider(Protocol):
     def capabilities(self) -> ProviderCapabilities: ...
 
 
-async def verify_structured_output(provider: ModelProvider) -> bool:
-    """Round-trip a real schema. Returns False on any failure, and records the result.
+@dataclass(frozen=True)
+class StructuredProbeResult:
+    """The verdict, and the reason for it in words a person can act on.
+
+    A bare boolean was enough to gate fallback, but it made every failure read the
+    same: "the model did not return valid JSON for a schema". A model that answered
+    by calling its gateway's own `memory_search` tool did not fail to produce JSON —
+    it failed to answer at all, and the fix for that is different.
+    """
+
+    verified: bool
+    reason: str | None = None
+
+
+async def verify_structured_output(provider: ModelProvider) -> StructuredProbeResult:
+    """Round-trip a real schema. Records the result and explains any failure.
 
     Callers use this to gate fallback eligibility; it deliberately swallows errors
-    and reports a boolean rather than propagating, because "cannot verify" and
+    and reports a verdict rather than propagating, because "cannot verify" and
     "verified as unsupported" have the same consequence: do not fall back here.
     """
     try:
@@ -236,9 +251,17 @@ async def verify_structured_output(provider: ModelProvider) -> bool:
         )
         parsed = StructuredOutputProbe.model_validate(json.loads(response.text))
         provider.structured_output_verified = parsed.ok is True
-    except Exception:  # noqa: BLE001 - verification failure is a boolean, not an error path
-        provider.structured_output_verified = False
-    return provider.structured_output_verified
+        if provider.structured_output_verified:
+            return StructuredProbeResult(verified=True)
+        reason = 'the model returned JSON, but not the object it was asked for'
+    except ProviderError as exc:
+        reason = exc.message if not exc.detail else f"{exc.message} ({exc.detail})"
+    except json.JSONDecodeError:
+        reason = "the reply was not JSON"
+    except Exception as exc:  # noqa: BLE001 - anything else is still just "not verified"
+        reason = f"{type(exc).__name__}: {exc}"
+    provider.structured_output_verified = False
+    return StructuredProbeResult(verified=False, reason=reason)
 
 
 def utcnow() -> datetime:

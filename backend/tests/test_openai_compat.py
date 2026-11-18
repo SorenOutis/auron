@@ -97,6 +97,53 @@ async def test_auth_failure_is_classified_and_not_retryable_for_fallback():
     assert excinfo.value.fallback_allowed("connection_only") is False
 
 
+async def test_a_tool_call_instead_of_content_is_named_not_shrugged_at():
+    """Observed on a gateway that implements `response_format` by attaching its own tools.
+
+    `content` is null, so the reply "looks" empty; the useful facts are that the model
+    answered with a tool call at all, and which tool. Reporting "did not return valid
+    JSON" sent the operator looking at the model instead of at their gateway.
+    """
+
+    class Report(BaseModel):
+        title: str
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "model": "agent-model",
+                "choices": [
+                    {
+                        "finish_reason": "tool_calls",
+                        "message": {
+                            "role": "assistant",
+                            "content": None,
+                            "tool_calls": [
+                                {
+                                    "id": "call_1",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "memory_search",
+                                        "arguments": '{"query": "probe"}',
+                                    },
+                                }
+                            ],
+                        },
+                    }
+                ],
+            },
+        )
+
+    with pytest.raises(ProviderError) as excinfo:
+        await build(handler).complete([{"role": "user", "content": "hi"}], schema=Report)
+
+    assert excinfo.value.error_class is ErrorClass.SCHEMA_VALIDATION
+    assert "tool call" in excinfo.value.message
+    assert "memory_search" in (excinfo.value.detail or "")
+    assert excinfo.value.fallback_allowed("connection_only") is False
+
+
 async def test_server_error_is_connection_class():
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(503, text="overloaded")

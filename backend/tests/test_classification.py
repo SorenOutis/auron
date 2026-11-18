@@ -98,18 +98,38 @@ def test_retryability(error_class: ErrorClass, retryable: bool):
 async def test_structured_output_probe_passes_on_valid_json():
     provider = FakeProvider(responses=['{"ok": true, "note": "probe"}'])
 
-    assert await verify_structured_output(provider) is True
+    assert (await verify_structured_output(provider)).verified is True
     assert provider.structured_output_verified is True
+
+
+async def test_probe_explains_a_tool_call_instead_of_reporting_bad_json():
+    """The gate is right to refuse; the operator needs to know it was a tool call."""
+
+    class ToolCallingProvider:
+        structured_output_verified = False
+
+        async def complete(self, messages, *, schema=None, **kwargs):
+            raise ProviderError(
+                ErrorClass.SCHEMA_VALIDATION,
+                "the model answered with a tool call instead of content",
+                detail="tool=memory_search",
+            )
+
+    result = await verify_structured_output(ToolCallingProvider())
+
+    assert result.verified is False
+    assert "tool call" in (result.reason or "")
+    assert "memory_search" in (result.reason or "")
 
 
 async def test_structured_output_probe_fails_on_prose():
     provider = FakeProvider(responses=["Sure! Here is your JSON: ok"])
 
-    assert await verify_structured_output(provider) is False
+    assert (await verify_structured_output(provider)).verified is False
     assert provider.structured_output_verified is False
 
 
 async def test_structured_output_probe_fails_on_unreachable_provider():
     provider = FakeProvider(fail_with=ErrorClass.CONNECTION, fail_times=10)
 
-    assert await verify_structured_output(provider) is False
+    assert (await verify_structured_output(provider)).verified is False
