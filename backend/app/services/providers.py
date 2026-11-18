@@ -212,12 +212,13 @@ async def run_connection_test(config: ProviderConfig, settings: Settings) -> Pro
         models = []
 
     try:
-        structured_ok = await verify_structured_output(provider)
+        probe = await verify_structured_output(provider)
     finally:
         closer = getattr(provider, "aclose", None)
         if closer is not None:
             await closer()
 
+    structured_ok = probe.verified
     reported = provider.capabilities()
     capabilities = ProviderCapabilities(
         structured_output=structured_ok,
@@ -233,7 +234,8 @@ async def run_connection_test(config: ProviderConfig, settings: Settings) -> Pro
         message = health.message
     elif not structured_ok:
         message = (
-            "Connected, but the model did not return valid JSON for a schema. "
+            f"Connected, but the model did not return valid JSON for a schema: "
+            f"{probe.reason or 'reason unknown'}. "
             "It cannot serve as a fallback; consider a larger instruct model."
         )
     else:
