@@ -3,7 +3,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Markdown } from '../components/Markdown'
 import { describeError } from '../features/auth/AuthContext'
 import { api } from '../lib/api'
-import type { RunDetail, RunEvent, RunStatus, WorkflowDetail, WorkflowStep } from '../lib/api'
+import type {
+  ApprovalDecision,
+  RunDetail,
+  RunEvent,
+  RunStatus,
+  WorkflowDetail,
+  WorkflowStep,
+} from '../lib/api'
 import { isTerminalEvent, subscribeToRun } from '../lib/events'
 
 const ACTIVE: RunStatus[] = [
@@ -167,6 +174,10 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
   const [streaming, setStreaming] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  //: The note attached to a revision request or a rejection. Required for both: "make it
+  //: better" is not an instruction, and a rejection with no reason is not a review.
+  const [approvalNote, setApprovalNote] = useState('')
+  const [deciding, setDeciding] = useState(false)
   const pollTimer = useRef<number | null>(null)
   //: Guards against a late event from a previous run appending to the current list.
   const eventsRunId = useRef<string | null>(null)
@@ -309,6 +320,24 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
     }
   }
 
+  const decide = async (decision: ApprovalDecision) => {
+    if (run === null) return
+    setDeciding(true)
+    setError(null)
+    try {
+      await api.decideApproval(run.id, decision, approvalNote.trim())
+      setApprovalNote('')
+      // The run may already be finished (approve, reject) or about to resume (revise), so
+      // read it again rather than assuming a status.
+      await loadRun(run.id)
+      await refresh(run.id)
+    } catch (caught) {
+      setError(describeError(caught))
+    } finally {
+      setDeciding(false)
+    }
+  }
+
   const openRun = async (runId: string) => {
     setError(null)
     try {
@@ -381,14 +410,16 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
                 {cancelRequested ? 'Cancelling…' : 'Cancel run'}
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => void startRun()}
-              disabled={busy || active}
-              className="btn btn-primary"
-            >
-              {busy ? 'Working…' : active ? 'Running…' : run === null ? 'Start run' : 'Run again'}
-            </button>
+            {run?.awaiting_approval !== true && (
+              <button
+                type="button"
+                onClick={() => void startRun()}
+                disabled={busy || active}
+                className="btn btn-primary"
+              >
+                {busy ? 'Working…' : active ? 'Running…' : run === null ? 'Start run' : 'Run again'}
+              </button>
+            )}
           </div>
         </div>
 
@@ -443,6 +474,75 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
           </div>
         )}
       </header>
+
+        {run !== null && run.awaiting_approval && (
+          <section
+            aria-labelledby="approval-heading"
+            className="border border-ink-700 p-4"
+          >
+            <h2 id="approval-heading" className="label-micro">
+              Approval required
+            </h2>
+            <p className="mt-2 max-w-2xl text-[12px] leading-relaxed text-ink-300">
+              The plan asked for a person to sign this off, so the run is parked here with its
+              draft, sources, and findings intact. Nothing is delivered until you decide.
+            </p>
+
+            <label
+              htmlFor="approval-note"
+              className="mt-4 block font-mono text-[10px] uppercase tracking-[0.12em] text-ink-500"
+            >
+              Note
+            </label>
+            <textarea
+              id="approval-note"
+              value={approvalNote}
+              onChange={(event) => setApprovalNote(event.target.value)}
+              rows={2}
+              placeholder="Required to request a revision or reject: say what is wrong."
+              // The shared `.field` affordance: an underline, not a box. A bordered box
+              // inside a bordered panel reads as two frames, and every other input in
+              // Auron is a rule.
+              className="field mt-1.5 resize-y"
+            />
+
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void decide('approve')}
+                disabled={deciding}
+                className="btn btn-primary"
+              >
+                {deciding ? 'Working…' : 'Approve and deliver'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void decide('revise')}
+                disabled={deciding || approvalNote.trim() === ''}
+                title={
+                  approvalNote.trim() === ''
+                    ? 'Add a note saying what to change'
+                    : undefined
+                }
+                className="btn"
+              >
+                Request revision
+              </button>
+              <button
+                type="button"
+                onClick={() => void decide('reject')}
+                disabled={deciding || approvalNote.trim() === ''}
+                className="btn btn-danger"
+              >
+                Reject
+              </button>
+            </div>
+            <p className="mt-2 text-[11px] leading-relaxed text-ink-500">
+              A revision sends this draft back to the writer with your note, inside the
+              round budget the plan set. Rejecting ends the run and keeps it on the record.
+            </p>
+          </section>
+        )}
 
       {run === null ? (
         <p className="text-[13px] text-ink-500">
@@ -671,6 +771,41 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
                   </li>
                 )}
               </ul>
+
+              {run.approvals.map((approval) => (
+                <div
+                  key={`${approval.actor}-${approval.created_at}`}
+                  className="mt-4 flex flex-wrap items-baseline gap-x-4 border-t border-ink-800 pt-3"
+                >
+                  <span className="font-mono text-[11px] text-ink-500">a person</span>
+                  <span className="flex items-center gap-2">
+                    <span
+                      className={`glyph ${
+                        approval.decision === 'approve'
+                          ? 'glyph-ok'
+                          : approval.decision === 'reject'
+                            ? 'glyph-bad'
+                            : 'glyph-warn'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span
+                      className={`font-mono text-[11px] ${
+                        approval.decision === 'approve'
+                          ? 'text-moss'
+                          : approval.decision === 'reject'
+                            ? 'text-rust'
+                            : 'text-ochre'
+                      }`}
+                    >
+                      {approval.decision}
+                    </span>
+                  </span>
+                  <span className="min-w-0 flex-1 text-[12px] leading-relaxed text-ink-400">
+                    {approval.note || 'no note recorded'}
+                  </span>
+                </div>
+              ))}
 
               {run.findings.length > 0 && (
                 <>

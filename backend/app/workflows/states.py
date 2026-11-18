@@ -47,8 +47,16 @@ TRIGGERS: tuple[str, ...] = ("initial", "revision", "rerun", "retry")
 
 STEP_STATUSES: tuple[str, ...] = ("pending", "running", "completed", "failed", "skipped")
 
-#: The reviewer's three verdicts, and no others (plan 5.6).
+#: The reviewer's three verdicts, and no others (plan 5.6). A human gate uses the same
+#: three words on purpose: "approve", "revise", and "reject" mean the same thing whether
+#: a model or a person said them, and one vocabulary is one thing to learn.
 REVIEW_VERDICTS: tuple[str, ...] = ("approve", "revise", "reject")
+
+#: Who decided. Kept as a column rather than inferred from which table the row is in,
+#: because the UI has to say "the reviewer approved" or "you approved" and guessing that
+#: from a join is how those two get confused.
+APPROVAL_ACTORS: tuple[str, ...] = ("human",)
+APPROVAL_DECISIONS: tuple[str, ...] = ("approve", "revise", "reject")
 
 
 #: Declared transitions. A run may only move along these edges.
@@ -171,6 +179,12 @@ class EventType(StrEnum):
     FINDINGS_RECORDED = "findings.recorded"
     REVIEW_COMPLETED = "review.completed"
     REVISION_REQUESTED = "revision.requested"
+
+    # Human gate (plan 5.8). `approval.requested` is deliberately not terminal: the run
+    # is parked, and the stream stays open so a decision taken in another tab shows up
+    # here without a reload.
+    APPROVAL_REQUESTED = "approval.requested"
+    APPROVAL_DECIDED = "approval.decided"
 
 
 EVENT_TYPES: tuple[str, ...] = tuple(event.value for event in EventType)

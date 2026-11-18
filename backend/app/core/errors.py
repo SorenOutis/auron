@@ -29,6 +29,8 @@ class ErrorCode(StrEnum):
     TIMEOUT = "timeout"
     INTERRUPTED = "interrupted"
     REVIEWER_REJECTED = "reviewer_rejected"
+    HUMAN_REJECTED = "human_rejected"
+    APPROVAL_NOT_PENDING = "approval_not_pending"
     CANCELLED = "cancelled"
 
     # Providers (plan 6.3)

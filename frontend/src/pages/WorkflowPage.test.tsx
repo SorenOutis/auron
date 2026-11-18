@@ -17,6 +17,7 @@ vi.mock('../lib/api', async () => {
       getRunEvents: vi.fn(),
       startRun: vi.fn(),
       cancelRun: vi.fn(),
+      decideApproval: vi.fn(),
       // A pure URL builder, so the mock keeps the real implementation.
       exportUrl: (id: string, format: string) => `/api/runs/${id}/export?format=${format}`,
     },
@@ -141,6 +142,9 @@ const RUN: RunDetail = {
       created_at: '2026-01-01T10:00:04Z',
     },
   ],
+  approvals: [],
+  awaiting_approval: false,
+  warnings: [],
 }
 
 beforeEach(() => {
@@ -450,4 +454,91 @@ describe('WorkflowPage', () => {
     await screen.findByText("Nitrate in Riverdale's water")
     expect(screen.queryByText(/unresolved finding/)).toBeNull()
   })
+  it('asks for a decision when a run is parked at the gate', async () => {
+    mockedApi.getRun.mockResolvedValue({
+      ...RUN,
+      status: 'awaiting_approval',
+      awaiting_approval: true,
+    })
+
+    render(<WorkflowPage workflowId="w1" />)
+
+    expect(await screen.findByText('Approval required')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Approve and deliver' })).toBeTruthy()
+    // The header's Run button would 409 while a run is parked, so it is gone rather than
+    // disabled: two ember primaries on one screen is also one accent too many.
+    expect(screen.queryByRole('button', { name: /Run again|Running/ })).toBeNull()
+  })
+
+  it('will not request a revision without a note', async () => {
+    mockedApi.getRun.mockResolvedValue({
+      ...RUN,
+      status: 'awaiting_approval',
+      awaiting_approval: true,
+    })
+
+    render(<WorkflowPage workflowId="w1" />)
+
+    const revise = await screen.findByRole('button', { name: 'Request revision' })
+    expect((revise as HTMLButtonElement).disabled).toBe(true)
+
+    fireEvent.change(screen.getByLabelText('Note'), {
+      target: { value: 'Say what the evidence does not cover.' },
+    })
+    expect((revise as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('sends the decision and the note, then reloads the run', async () => {
+    mockedApi.getRun.mockResolvedValue({
+      ...RUN,
+      status: 'awaiting_approval',
+      awaiting_approval: true,
+    })
+    mockedApi.decideApproval.mockResolvedValue({ run: RUN, recorded: true })
+    mockedApi.getWorkflow.mockResolvedValue(WORKFLOW)
+
+    render(<WorkflowPage workflowId="w1" />)
+
+    const before = mockedApi.getRun.mock.calls.length
+    fireEvent.change(await screen.findByLabelText('Note'), {
+      target: { value: 'Name the source you could not cite.' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
+
+    await waitFor(() => {
+      expect(mockedApi.decideApproval).toHaveBeenCalledWith(
+        'r1',
+        'reject',
+        'Name the source you could not cite.',
+      )
+    })
+    // Reloaded rather than assumed: approve and reject finish on the server, a revision
+    // only starts there. The count is read rather than pinned, because the page refetches
+    // from more than one place (the decision, the refresh, and the stream's terminal
+    // event) and pinning it would make this test fail the next time one is added.
+    await waitFor(() =>
+      expect(mockedApi.getRun.mock.calls.length).toBeGreaterThan(before),
+    )
+  })
+
+  it('shows the human decision once it has been made', async () => {
+    mockedApi.getRun.mockResolvedValue({
+      ...RUN,
+      approvals: [
+        {
+          actor: 'human',
+          decision: 'approve' as const,
+          note: 'Checked the figures myself.',
+          round: 0,
+          created_at: '2026-01-01T10:00:05Z',
+        },
+      ],
+    })
+
+    render(<WorkflowPage workflowId="w1" />)
+
+    expect(await screen.findByText('Checked the figures myself.')).toBeTruthy()
+    expect(screen.queryByText('Approval required')).toBeNull()
+  })
+
 })

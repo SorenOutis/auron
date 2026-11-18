@@ -28,6 +28,7 @@ from typing import Any, TypedDict
 from urllib.parse import urlparse
 
 from langgraph.graph import END, START, StateGraph
+from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -123,6 +124,16 @@ class RunCancelled(EngineError):
         super().__init__(ErrorCode.CANCELLED, message)
 
 
+class AwaitingApproval(Exception):
+    """Control flow, not a failure: the run is parked, not over.
+
+    Deliberately not an `EngineError`, because every branch that handles `EngineError`
+    turns it into a terminal status, and a run waiting for a person must not be written
+    down as finished.
+    """
+
+
+
 @dataclass(frozen=True)
 class Budgets:
     """Effective limits, captured in `workflow_runs.budgets_json` at start (plan 5.7)."""
@@ -174,6 +185,11 @@ class GraphState(TypedDict, total=False):
     reviewed_round: int
     #: The Reviewer's notes from the previous round, passed to the Writer as a list.
     revision_notes: list[str]
+    #: The current draft. Declared because LangGraph only carries channels the schema
+    #: knows about: an undeclared key is dropped when a node's return is merged into the
+    #: state, so the fact check and the review were silently reading the draft from the run
+    #: row instead. That worked until a checkpoint had to come back out of the database.
+    draft: str
     #: Everything the fact check said about the current draft.
     findings: list[Finding]
     review: ReviewOutput
@@ -216,11 +232,18 @@ class WorkflowEngine:
         self.review_verdict: str | None = None
         self.revision_rounds = 0
         self.steps_run = 0
+        #: Written into `workflow_steps.sequence`. Lazily initialised from the rows that
+        #: already exist so a resumed run continues the same ordering.
+        self._step_sequence = 0
         self.tokens_in = 0
         self.tokens_out = 0
         self.fallback_used = False
         self.warnings: list[str] = []
         self._clock_start = 0.0
+        #: True once a human has decided at the gate. A run pauses at most once: the
+        #: point of the gate is that somebody looked, and asking the same person twice
+        #: per revision round turns a safety feature into a rubber stamp.
+        self.approval_decided = False
 
     # --- public ---------------------------------------------------------------
 
@@ -241,6 +264,11 @@ class WorkflowEngine:
         try:
             graph = self._build_graph()
             await graph.ainvoke({"warnings": []})
+        except AwaitingApproval:
+            # Parked at the human gate. No terminal status and no terminal event: the run
+            # is neither finished nor failed, and the stream stays open so a decision made
+            # in another tab appears here without a reload.
+            return
         except RunCancelled as exc:
             await self._finish(RunStatus.CANCELLED, exc.error_code, exc.message)
         except AgentError as exc:
@@ -258,6 +286,185 @@ class WorkflowEngine:
             raise
         except Exception as exc:  # noqa: BLE001 - a run must always reach a terminal state
             logger.exception("run %s failed unexpectedly", self.run.id)
+            await self._finish(
+                RunStatus.FAILED, ErrorCode.INTERNAL, f"{type(exc).__name__}: {exc}"
+            )
+        else:
+            await self._finish(self._final_status(), None, None)
+
+    # --- human gate (plan 5.8) ------------------------------------------------
+
+    def _checkpoint(self, state: GraphState) -> dict[str, Any]:
+        """Freeze the graph state so a decision can resume it in another process.
+
+        LangGraph can also do this with a checkpointer, and `MemorySaver` would have been
+        less code. It keeps the graph in RAM, though, and this gate exists so a person can
+        look at a draft *tomorrow* — a checkpoint that dies when the server restarts turns
+        "waiting for a review" into "waiting for a review before the next deploy". So the
+        state is written to the run row and rebuilt on resume instead.
+        """
+
+        def dumped(value: Any) -> Any:
+            if isinstance(value, BaseModel):
+                return value.model_dump(mode="json")
+            if isinstance(value, list):
+                return [dumped(item) for item in value]
+            return value
+
+        return {
+            "state": {key: dumped(value) for key, value in state.items() if value is not None},
+            "warnings": list(self.warnings),
+            "findings": [finding.model_dump(mode="json") for finding in self.findings],
+            "review_verdict": self.review_verdict,
+            "revision_rounds": self.revision_rounds,
+            "steps_run": self.steps_run,
+            # Wallclock already spent, so the pause itself is not charged to the run's
+            # budget. A reviewer reading a draft over lunch must not consume the time the
+            # graph was allowed for its own work.
+            "elapsed_seconds": round(time.monotonic() - self._clock_start, 3),
+            "paused_at": datetime.now(UTC).isoformat(),
+        }
+
+    def _restore(self, checkpoint: dict[str, Any]) -> GraphState:
+        raw = checkpoint.get("state") or {}
+        state: GraphState = {}
+        if raw.get("plan") is not None:
+            state["plan"] = Plan.model_validate(raw["plan"])
+        if raw.get("research") is not None:
+            state["research"] = ResearchOutput.model_validate(raw["research"])
+        if raw.get("analysis") is not None:
+            state["analysis"] = AnalysisOutput.model_validate(raw["analysis"])
+        if raw.get("review") is not None:
+            state["review"] = ReviewOutput.model_validate(raw["review"])
+        if raw.get("sources") is not None:
+            state["sources"] = [SearchResult.model_validate(item) for item in raw["sources"]]
+        if raw.get("findings") is not None:
+            state["findings"] = [Finding.model_validate(item) for item in raw["findings"]]
+        for key in ("draft", "round", "reviewed_round", "revision_notes"):
+            if raw.get(key) is not None:
+                state[key] = raw[key]  # type: ignore[literal-required]
+        return state
+
+    async def _pause_for_approval(self, state: GraphState, **updates: Any) -> None:
+        """Park the run, then leave the graph without finishing it."""
+        merged: GraphState = {**state}
+        merged.update(updates)  # type: ignore[typeddict-item]
+        self.run.checkpoint_json = self._checkpoint(merged)
+        await self._enter(RunStatus.AWAITING_APPROVAL)
+        await self.events.emit(
+            EventType.APPROVAL_REQUESTED,
+            message="the run is waiting for a human decision",
+            metadata={
+                "round": merged.get("round", 0),
+                "verdict": self.review_verdict,
+                "findings": len(self.findings),
+                "high": len(
+                    [finding for finding in self.findings if finding.severity == "high"]
+                ),
+            },
+        )
+        raise AwaitingApproval()
+
+    def _build_resume_graph(self):
+        """The nodes a decision can still reach, entered at the writer.
+
+        Resuming at START would re-run the orchestrator and the search call, which would
+        spend real money and produce a different source set than the draft the person
+        approved. The gate is a resume, not a rerun.
+        """
+        builder = StateGraph(GraphState)
+        builder.add_node("writer", self._writer_node)
+        builder.add_node("fact_check", self._fact_check_node)
+        builder.add_node("review", self._review_node)
+        builder.add_edge(START, "writer")
+        builder.add_conditional_edges(
+            "writer",
+            self._next_after_writer,
+            {"fact_check": "fact_check", "review": "review", END: END},
+        )
+        builder.add_conditional_edges(
+            "fact_check", self._next_after_fact_check, {"review": "review", END: END}
+        )
+        builder.add_conditional_edges(
+            "review", self._next_after_review, {"writer": "writer", END: END}
+        )
+        return builder.compile()
+
+    async def resume(self, decision: str, note: str) -> None:
+        """Apply a human decision to a parked run, then finish it.
+
+        The checkpoint is consumed exactly once, before any work starts: a crash halfway
+        through a resume must leave a run that failed rather than a run that can be resumed
+        twice with two different answers.
+        """
+        checkpoint = self.run.checkpoint_json
+        if not checkpoint:
+            raise EngineError(
+                ErrorCode.APPROVAL_NOT_PENDING,
+                "this run is no longer waiting for a decision",
+            )
+
+        state = self._restore(checkpoint)
+        self.plan = state.get("plan")
+        self.findings = list(state.get("findings") or [])
+        self.review_verdict = checkpoint.get("review_verdict")
+        self.warnings = list(checkpoint.get("warnings") or [])
+        self.steps_run = int(checkpoint.get("steps_run") or 0)
+        self.revision_rounds = int(checkpoint.get("revision_rounds") or 0)
+        self._clock_start = time.monotonic() - float(checkpoint.get("elapsed_seconds") or 0.0)
+        self.approval_decided = True
+        self.run.checkpoint_json = None
+        await self.session.commit()
+
+        if decision == "reject":
+            await self._finish(
+                RunStatus.FAILED,
+                ErrorCode.HUMAN_REJECTED,
+                "a person rejected the draft" + (f": {note}" if note else ""),
+            )
+            return
+
+        if decision == "approve":
+            # The draft that was approved is the one already stored on the run. Nothing
+            # regenerates it: approving a draft and shipping a different one is the failure
+            # mode this whole feature exists to prevent.
+            await self._finish(self._final_status(), None, None)
+            return
+
+        # revise: the writer gets the human's note in the same shape it gets the
+        # reviewer's, so it does not need to know who asked.
+        plan = self.plan
+        assert plan is not None
+        state["revision_notes"] = [note] if note else ["a person asked for another draft"]
+        state["round"] = int(state.get("round") or 0) + 1
+        state.pop("review", None)
+        limit = min(plan.max_revision_rounds, self.budgets.max_revision_rounds)
+        if state["round"] > limit:
+            # The gate cannot buy a revision the plan did not budget for. Saying so and
+            # delivering is better than silently ignoring the instruction.
+            self.warnings = [
+                *self.warnings,
+                "the plan allowed "
+                f"{limit} revision round{'s' if limit != 1 else ''}; "
+                "the request for another draft could not be honoured",
+            ]
+            await self._finish(self._final_status(), None, None)
+            return
+
+        try:
+            await self._build_resume_graph().ainvoke(state)
+        except RunCancelled as exc:
+            await self._finish(RunStatus.CANCELLED, exc.error_code, exc.message)
+        except AgentError as exc:
+            await self._finish(RunStatus.FAILED, exc.error_code, exc.message)
+        except ProviderError as exc:
+            await self._finish(
+                RunStatus.FAILED, _PROVIDER_ERROR_CODES[exc.error_class], str(exc)
+            )
+        except EngineError as exc:
+            await self._finish(RunStatus.FAILED, exc.error_code, exc.message)
+        except Exception as exc:  # noqa: BLE001 - a resumed run must reach a terminal state
+            logger.exception("resumed run %s failed unexpectedly", self.run.id)
             await self._finish(
                 RunStatus.FAILED, ErrorCode.INTERNAL, f"{type(exc).__name__}: {exc}"
             )
@@ -656,6 +863,13 @@ class WorkflowEngine:
                 },
                 step_id=step.id,
             )
+
+        # With review switched off there is no later node to pause at, so the gate moves
+        # forward to meet the run: a plan can ask for a fact check and a human, and get
+        # both (plan 5.8).
+        if not plan.include_review and plan.require_approval and not self.approval_decided:
+            await self._pause_for_approval(state, findings=findings)
+
         return {"findings": findings}
 
     async def _review_node(self, state: GraphState) -> GraphState:
@@ -745,6 +959,12 @@ class WorkflowEngine:
                 ErrorCode.REVIEWER_REJECTED,
                 "the reviewer rejected the draft: " + (output.summary or "no reason given"),
             )
+
+        # The gate sits here, after verification, on purpose: a person deciding whether a
+        # draft is fit to deliver needs the findings and the verdict in front of them, and
+        # asking before the run starts would only ask whether to spend the money.
+        if plan.require_approval and not self.approval_decided:
+            await self._pause_for_approval(state, review=output)
 
         if output.verdict == "revise":
             self.revision_rounds = round_number + 1
@@ -860,8 +1080,12 @@ class WorkflowEngine:
     async def _begin_step(
         self, step_key: str, agent_name: str, input_json: dict[str, Any]
     ) -> WorkflowStep:
+        if self._step_sequence == 0:
+            self._step_sequence = await self._last_sequence()
+        self._step_sequence += 1
         step = WorkflowStep(
             run_id=self.run.id,
+            sequence=self._step_sequence,
             step_key=step_key,
             agent_name=agent_name,
             agent_version=_AGENT_VERSIONS[agent_name],
@@ -880,6 +1104,12 @@ class WorkflowEngine:
             step_id=step.id,
         )
         return step
+
+    async def _last_sequence(self) -> int:
+        highest = await self.session.execute(
+            select(func.max(WorkflowStep.sequence)).where(WorkflowStep.run_id == self.run.id)
+        )
+        return int(highest.scalar() or 0)
 
     async def _complete_step(
         self, step: WorkflowStep, result: AgentResult, output_json: dict[str, Any]
@@ -1082,6 +1312,8 @@ class WorkflowEngine:
         )
         tokens_in, tokens_out = totals.one()
 
+        # Unique and in order: masking and resume warnings repeat across rounds otherwise.
+        self.run.warnings_json = list(dict.fromkeys(self.warnings))
         self.run.tokens_in = int(tokens_in or 0)
         self.run.tokens_out = int(tokens_out or 0)
         self.run.fallback_used = bool(self.run.fallback_used or self.fallback_used)

@@ -45,11 +45,11 @@ and the review and verification chain. Phase 6 (evaluation and hardening) is nex
 | Reviewer with three verdicts, bounded revisions | Done, 4 tests |
 | `completed_with_findings` as a real outcome | Done |
 | Findings and verdicts in the UI, export, and API | Done |
-| Human approval pause | Not started — Phase 5b |
+| Human approval pause, resume from a checkpoint | Done |
 | Deployment, evaluation, docs | Not started — Phases 6–7 |
 
-**Backend:** 250 offline tests + 57 live-database integration tests pass.
-**Frontend:** 43 component tests pass, TypeScript build clean.
+**Backend:** 250 offline tests + 71 live-database integration tests pass.
+**Frontend:** 47 component tests pass, TypeScript build clean.
 Neither suite touches the network.
 
 ### What a run does today
@@ -83,6 +83,30 @@ the draft back to the writer with its notes as a structured list, up to
 attached to the run, the page, and the export. A model that approves past a high-severity
 finding has its verdict changed to `revise` in code — the mechanical check outranks the
 opinion.
+
+### Stopping for a person
+
+A plan can require approval (`require_approval`), and then the run parks after verification
+instead of finishing:
+
+```
+… → review → [ parked: awaiting_approval ] → approve → deliver
+                                           → revise  → writer.r1 → fact check → review
+                                           → reject  → failed (human_rejected)
+```
+
+The checkpoint is the run row, not process memory: LangGraph could hold this in a
+`MemorySaver`, but the point of the gate is that a person answers *later*, so the graph
+state is frozen into `workflow_runs.checkpoint_json` and a decision resumes from it in
+whatever process is alive then — including after a restart, which is why recovery leaves a
+parked run alone and only fails one whose resume was already interrupted.
+
+What the gate cannot do: buy a revision round the plan did not budget for, approve past a
+mechanical citation finding, or open twice for the same run. A revision request or a
+rejection carries a note — "make it better" is not an instruction, and a rejection with no
+reason is not a review.
+
+![approval gate](docs/phase5b-gate.png)
 
 ### Watching a run
 

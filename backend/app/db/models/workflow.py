@@ -37,6 +37,8 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
 from app.workflows.states import (
+    APPROVAL_ACTORS,
+    APPROVAL_DECISIONS,
     EVENT_TYPES,
     REVIEW_VERDICTS,
     RUN_STATUSES,
@@ -128,6 +130,13 @@ class WorkflowRun(Base):
         JSON, nullable=False, default=list, server_default=text("'[]'")
     )
 
+    #: Warnings the engine raised outside any step: a skipped branch, a refused extra
+    #: revision. They are not step output, so they need somewhere on the run to live or
+    #: they exist only in the terminal event — which is not the record.
+    warnings_json: Mapped[list[str]] = mapped_column(
+        JSON, nullable=False, default=list, server_default=text("'[]'")
+    )
+
     tokens_in: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default=text("0")
     )
@@ -148,6 +157,12 @@ class WorkflowRun(Base):
     #: Set by POST /run so a double-click returns the existing run instead of
     #: spending the budget twice (plan 11.1).
     idempotency_key: Mapped[str | None] = mapped_column(String(100))
+
+    #: The graph state frozen at a human gate, so a decision can resume the run in a
+    #: different process hours later. This is a checkpoint, not a history: it is deleted
+    #: when the decision lands, because a stale checkpoint next to a decided run is an
+    #: invitation to resume something twice.
+    checkpoint_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
 
     #: Written by the cancel endpoint and read by the engine at node boundaries
     #: (plan 11.3). Cancellation is a request, not a guarantee.
@@ -172,6 +187,9 @@ class WorkflowRun(Base):
     reviews: Mapped[list[WorkflowReview]] = relationship(
         back_populates="run", cascade="all, delete-orphan", order_by="WorkflowReview.round"
     )
+    approvals: Mapped[list[WorkflowApproval]] = relationship(
+        back_populates="run", cascade="all, delete-orphan", order_by="WorkflowApproval.created_at"
+    )
 
     __table_args__ = (
         CheckConstraint(_in_clause("status", RUN_STATUSES), name="status_valid"),
@@ -195,6 +213,15 @@ class WorkflowStep(Base):
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     run_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("workflow_runs.id", ondelete="CASCADE"), nullable=False
+    )
+    #: The order this step ran in, assigned by the engine.
+    #:
+    #: Not a nicety: `started_at` alone cannot order steps. On Windows the clock ticks at
+    #: about 15ms, so two fast steps share a timestamp, and the tie-break on `step_key` put
+    #: `fact_check.r0` before the `writer.r0` it checked. The record claimed the check came
+    #: first. A counter cannot tie.
+    sequence: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
     )
     #: Stable per run: "orchestrator", "research", "writer.r0". Retries update this
     #: row and increment `attempt`; they never insert a second one.
@@ -363,4 +390,41 @@ class WorkflowReview(Base):
         # One verdict per round: a second review of the same draft is a bug, and this
         # makes it a constraint violation instead of a confusing history.
         UniqueConstraint("run_id", "round", name="uq_workflow_reviews_run_id_round"),
+    )
+
+
+class WorkflowApproval(Base):
+    """A person's decision at the human gate (plan 5.8).
+
+    Separate from `workflow_reviews` rather than a row in it with an `actor` column: the
+    reviewer's verdict and the human's decision can disagree — that is the entire point of
+    the gate — and two rows claiming "round 0" with different meanings would make the
+    revision history unreadable. One row per run, because a run pauses once.
+    """
+
+    __tablename__ = "workflow_approvals"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workflow_runs.id", ondelete="CASCADE"), nullable=False, unique=True
+    )
+    actor: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="human", server_default=text("'human'")
+    )
+    #: approve | revise | reject — the same three words the reviewer uses.
+    decision: Mapped[str] = mapped_column(String(20), nullable=False)
+    #: Why. Required for `revise` (the writer receives it) and `reject` (it becomes the
+    #: run's error message), optional for `approve`.
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default=text("''"))
+    #: The round the human was looking at when they decided.
+    round: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    run: Mapped[WorkflowRun] = relationship(back_populates="approvals")
+
+    __table_args__ = (
+        CheckConstraint(_in_clause("actor", APPROVAL_ACTORS), name="actor_valid"),
+        CheckConstraint(_in_clause("decision", APPROVAL_DECISIONS), name="decision_valid"),
     )

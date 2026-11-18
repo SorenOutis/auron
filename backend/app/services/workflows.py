@@ -26,6 +26,7 @@ from app.db.models import (
     ProviderConfig,
     User,
     Workflow,
+    WorkflowApproval,
     WorkflowReview,
     WorkflowRun,
     WorkflowSource,
@@ -144,7 +145,7 @@ async def list_runs(
                     WorkflowStep.model_name,
                 )
                 .where(WorkflowStep.run_id.in_(run_ids))
-                .order_by(WorkflowStep.run_id, WorkflowStep.started_at, WorkflowStep.step_key)
+                .order_by(WorkflowStep.run_id, WorkflowStep.sequence)
             )
         ).all()
         for run_id, provider_type, model_name in steps:
@@ -165,6 +166,7 @@ async def load_run_bundle(
     list[WorkflowStep],
     list[WorkflowSource],
     list[WorkflowReview],
+    list[WorkflowApproval],
 ]:
     """Everything an export, a stream, or the run page needs, ownership checked."""
     run = await get_run(session, user_id, run_id)
@@ -176,7 +178,7 @@ async def load_run_bundle(
             await session.execute(
                 select(WorkflowStep)
                 .where(WorkflowStep.run_id == run.id)
-                .order_by(WorkflowStep.started_at, WorkflowStep.step_key)
+                .order_by(WorkflowStep.sequence)
             )
         )
         .scalars()
@@ -204,7 +206,18 @@ async def load_run_bundle(
         .scalars()
         .all()
     )
-    return run, workflow, steps, sources, reviews
+    approvals = list(
+        (
+            await session.execute(
+                select(WorkflowApproval)
+                .where(WorkflowApproval.run_id == run.id)
+                .order_by(WorkflowApproval.created_at)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return run, workflow, steps, sources, reviews, approvals
 
 
 async def request_cancel(
@@ -218,6 +231,29 @@ async def request_cancel(
     """
     run = await get_run(session, user_id, run_id)
     if run.status in _TERMINAL_VALUES or run.cancel_requested_at is not None:
+        return run
+
+    if run.status == RunStatus.AWAITING_APPROVAL.value:
+        # Nothing is running to observe the flag: the run is parked, and the only thing
+        # that would read it is the resume that the request is meant to prevent. So the
+        # parked run is cancelled here, and its checkpoint dropped so it cannot be resumed
+        # afterwards.
+        run.status = RunStatus.CANCELLED.value
+        run.cancel_requested_at = datetime.now(UTC)
+        run.completed_at = datetime.now(UTC)
+        run.checkpoint_json = None
+        run.error_code = ErrorCode.CANCELLED.value
+        run.error_message = "cancelled while waiting for a decision"
+        workflow = await session.get(Workflow, run.workflow_id)
+        if workflow is not None:
+            workflow.status = RunStatus.CANCELLED.value
+        await session.commit()
+        await session.refresh(run)
+        await EventRecorder(session, run.id).emit(
+            EventType.RUN_CANCELLED,
+            message="cancelled while waiting for approval",
+            metadata={"status": RunStatus.CANCELLED.value, "error_code": ErrorCode.CANCELLED.value},
+        )
         return run
 
     run.cancel_requested_at = datetime.now(UTC)
@@ -243,6 +279,85 @@ async def list_events(
         .limit(limit)
     )
     return list(result.scalars().all())
+
+
+# --- human approval (plan 5.8) --------------------------------------------
+
+
+async def decide_approval(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    run_id: uuid.UUID,
+    *,
+    decision: str,
+    note: str,
+    settings: Settings,
+) -> tuple[WorkflowRun, asyncio.Task[None]]:
+    """Record a human decision and continue the run from its checkpoint.
+
+    The approval row is the authority, not the status column: the unique constraint on
+    `run_id` is what stops a second decision landing while the first is still being
+    applied, because the status only changes once the resumed engine reaches it.
+    """
+    run = await get_run(session, user_id, run_id)
+    if RunStatus(run.status) is not RunStatus.AWAITING_APPROVAL:
+        raise AuronError(
+            ErrorCode.APPROVAL_NOT_PENDING,
+            f"this run is {run.status}, not waiting for a decision",
+            status_code=409,
+        )
+    if not run.checkpoint_json:
+        # Awaiting approval with no checkpoint should be impossible; refusing to guess is
+        # better than approving a run whose state was never written down.
+        raise AuronError(
+            ErrorCode.APPROVAL_NOT_PENDING,
+            "this run has no saved state to continue from",
+            status_code=409,
+        )
+
+    note = (note or "").strip()
+    # A revision request with no reason is unactionable and a rejection with no reason is
+    # unreviewable, so both are refused here rather than written down empty.
+    if decision in ("revise", "reject") and not note:
+        raise AuronError(
+            ErrorCode.VALIDATION_ERROR,
+            "a note is required when asking for a revision or rejecting a draft",
+            status_code=422,
+        )
+
+    checkpoint = run.checkpoint_json or {}
+    round_number = int((checkpoint.get("state") or {}).get("round") or 0)
+    session.add(
+        WorkflowApproval(
+            run_id=run.id,
+            actor="human",
+            decision=decision,
+            note=note,
+            round=round_number,
+        )
+    )
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        raise AuronError(
+            ErrorCode.CONFLICT,
+            "this run has already been decided",
+            status_code=409,
+        ) from None
+
+    # Emitted before the resume task starts, so the log reads "decided" then the work the
+    # decision caused, in that order, for anyone watching the stream.
+    await EventRecorder(session, run.id).emit(
+        EventType.APPROVAL_DECIDED,
+        message=f"a person decided: {decision}",
+        metadata={"decision": decision, "note": note, "round": round_number},
+    )
+
+    task = asyncio.create_task(execute_decision(run.id, settings, decision, note))
+    _active_tasks.add(task)
+    task.add_done_callback(_active_tasks.discard)
+    return run, task
 
 
 # --- creation -------------------------------------------------------------
@@ -451,6 +566,51 @@ def launch_run(run_id: uuid.UUID, settings: Settings) -> asyncio.Task[None]:
 # --- execution ------------------------------------------------------------
 
 
+async def _build_engine(
+    session: AsyncSession, run: WorkflowRun, workflow: Workflow, settings: Settings
+) -> WorkflowEngine | None:
+    """Assemble an engine, or record why the run cannot proceed.
+
+    Shared by the first execution and by a resume after a human decision: a resumed run
+    that used a different resolver, search backend, or budget than the original would not
+    be a continuation of it.
+    """
+    budgets = Budgets.from_settings(settings, run.budgets_json)
+
+    try:
+        primary, fallback = await select_provider_configs(session, workflow)
+    except AuronError as exc:
+        run.status = RunStatus.FAILED.value
+        run.error_code = exc.error_code.value
+        run.error_message = exc.message
+        run.completed_at = datetime.now(UTC)
+        workflow.status = RunStatus.FAILED.value
+        run.checkpoint_json = None
+        await session.commit()
+        return None
+
+    search: SearchProvider | None
+    search_error: SearchError | None = None
+    try:
+        search = runtime.make_search_provider(settings)
+    except SearchError as exc:
+        # Left None so the engine fails the research step with `search_unavailable`,
+        # carrying this message into the run record where the user will look.
+        logger.info("search provider unavailable for run %s: %s", run.id, exc)
+        search, search_error = None, exc
+
+    return WorkflowEngine(
+        session,
+        run=run,
+        workflow=workflow,
+        budgets=budgets,
+        resolver=build_resolver(primary, fallback, settings),
+        search=search,
+        settings=settings,
+        search_unavailable_reason=str(search_error) if search_error else None,
+    )
+
+
 async def execute_run(run_id: uuid.UUID, settings: Settings) -> None:
     """Run the graph in its own session, outside any request."""
     async with get_sessionmaker()() as session:
@@ -462,40 +622,26 @@ async def execute_run(run_id: uuid.UUID, settings: Settings) -> None:
         if workflow is None:  # pragma: no cover - cascade deletes runs with workflows
             return
 
-        budgets = Budgets.from_settings(settings, run.budgets_json)
+        engine = await _build_engine(session, run, workflow, settings)
+        if engine is not None:
+            await engine.execute()
 
-        try:
-            primary, fallback = await select_provider_configs(session, workflow)
-        except AuronError as exc:
-            run.status = RunStatus.FAILED.value
-            run.error_code = exc.error_code.value
-            run.error_message = exc.message
-            run.completed_at = datetime.now(UTC)
-            workflow.status = RunStatus.FAILED.value
-            await session.commit()
+
+async def execute_decision(
+    run_id: uuid.UUID, settings: Settings, decision: str, note: str
+) -> None:
+    """Continue a run a person just decided on, in its own session."""
+    async with get_sessionmaker()() as session:
+        run = await session.get(WorkflowRun, run_id)
+        if run is None:  # pragma: no cover - the row was committed before the task started
+            return
+        workflow = await session.get(Workflow, run.workflow_id)
+        if workflow is None:  # pragma: no cover - cascade deletes runs with workflows
             return
 
-        search: SearchProvider | None
-        search_error: SearchError | None = None
-        try:
-            search = runtime.make_search_provider(settings)
-        except SearchError as exc:
-            # Left None so the engine fails the research step with `search_unavailable`,
-            # carrying this message into the run record where the user will look.
-            logger.info("search provider unavailable for run %s: %s", run_id, exc)
-            search, search_error = None, exc
-
-        engine = WorkflowEngine(
-            session,
-            run=run,
-            workflow=workflow,
-            budgets=budgets,
-            resolver=build_resolver(primary, fallback, settings),
-            search=search,
-            settings=settings,
-            search_unavailable_reason=str(search_error) if search_error else None,
-        )
-        await engine.execute()
+        engine = await _build_engine(session, run, workflow, settings)
+        if engine is not None:
+            await engine.resume(decision, note)
 
 
 # --- startup recovery -----------------------------------------------------
@@ -506,13 +652,42 @@ async def recover_orphaned_runs(session: AsyncSession) -> list[uuid.UUID]:
 
     Without this the UI shows a workflow "running" forever, which is a worse lie than
     an honest `interrupted`. There is no job queue in v1, so at startup any non-terminal
-    run is by definition orphaned.
+    run is by definition orphaned — with one exception, and it matters: a run parked at
+    the human gate is *supposed* to outlive the process, which is why its state is written
+    to the run row. Failing it on restart would mean the gate only works if nobody ever
+    deploys. A parked run that already carries a decision is a different story: its resume
+    was interrupted, and no further decision is possible, so it is failed like any other.
     """
     result = await session.execute(
         select(WorkflowRun).where(WorkflowRun.status.notin_(_TERMINAL_VALUES))
     )
-    orphans = list(result.scalars().all())
+    candidates = list(result.scalars().all())
+    if not candidates:
+        return []
+
+    decided = {
+        row
+        for row in (
+            await session.execute(
+                select(WorkflowApproval.run_id).where(
+                    WorkflowApproval.run_id.in_([run.id for run in candidates])
+                )
+            )
+        )
+        .scalars()
+        .all()
+    }
+    orphans = [
+        run
+        for run in candidates
+        if not (
+            run.status == RunStatus.AWAITING_APPROVAL.value
+            and run.checkpoint_json
+            and run.id not in decided
+        )
+    ]
     if not orphans:
+        logger.info("no orphaned runs; parked approvals left waiting")
         return []
 
     now = datetime.now(UTC)
@@ -522,6 +697,7 @@ async def recover_orphaned_runs(session: AsyncSession) -> list[uuid.UUID]:
         run.error_code = ErrorCode.INTERRUPTED.value
         run.error_message = "The server restarted while this run was in progress."
         run.completed_at = now
+        run.checkpoint_json = None
         workflow = await session.get(Workflow, run.workflow_id)
         if workflow is not None:
             workflow.status = RunStatus.FAILED.value

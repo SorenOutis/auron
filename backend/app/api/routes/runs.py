@@ -25,9 +25,18 @@ from sqlalchemy import select
 
 from app.api.deps import AppSettings, CurrentUser, DbSession
 from app.core.errors import AuronError, ErrorCode
-from app.db.models import WorkflowReview, WorkflowRun, WorkflowSource, WorkflowStep
+from app.db.models import (
+    WorkflowApproval,
+    WorkflowReview,
+    WorkflowRun,
+    WorkflowSource,
+    WorkflowStep,
+)
 from app.db.session import get_sessionmaker
 from app.schemas.workflow import (
+    ApprovalIn,
+    ApprovalOut,
+    ApprovalResultOut,
     CancelOut,
     EventOut,
     FindingOut,
@@ -47,7 +56,7 @@ from app.workflows.events import (
     is_terminal_event,
     serialize,
 )
-from app.workflows.states import is_terminal
+from app.workflows.states import RunStatus, is_terminal
 
 router = APIRouter(prefix="/api", tags=["runs"])
 
@@ -93,7 +102,7 @@ async def list_runs(
 
 @router.get("/runs/{run_id}", response_model=RunDetailOut)
 async def get_run(run_id: uuid.UUID, user: CurrentUser, session: DbSession) -> RunDetailOut:
-    run, _workflow, steps, sources, reviews = await service.load_run_bundle(
+    run, _workflow, steps, sources, reviews, approvals = await service.load_run_bundle(
         session, user.id, run_id
     )
     return RunDetailOut(
@@ -113,6 +122,18 @@ async def get_run(run_id: uuid.UUID, user: CurrentUser, session: DbSession) -> R
             )
             for review in reviews
         ],
+        approvals=[
+            ApprovalOut(
+                actor=approval.actor,
+                decision=approval.decision,
+                note=approval.note,
+                round=approval.round,
+                created_at=approval.created_at,
+            )
+            for approval in approvals
+        ],
+        awaiting_approval=run.status == RunStatus.AWAITING_APPROVAL.value,
+        warnings=_warnings(run, steps),
     )
 
 
@@ -146,6 +167,36 @@ async def cancel_run(run_id: uuid.UUID, user: CurrentUser, session: DbSession) -
         run=RunSummaryOut.model_validate(run),
         cancellation_requested=run.cancel_requested_at is not None,
     )
+
+
+@router.post("/runs/{run_id}/approval", response_model=ApprovalResultOut, status_code=202)
+async def decide_approval(
+    run_id: uuid.UUID,
+    payload: ApprovalIn,
+    user: CurrentUser,
+    session: DbSession,
+    settings: AppSettings,
+) -> ApprovalResultOut:
+    """Record a human decision at the gate and continue the run (plan 5.8).
+
+    202, not 200: the decision is durable the moment this returns, but a revision re-enters
+    the graph in the background, so the run is not finished yet. `approved` and `rejected`
+    runs do reach a terminal state before the response is built.
+    """
+    run, task = await service.decide_approval(
+        session,
+        user.id,
+        run_id,
+        decision=payload.decision,
+        note=payload.note,
+        settings=settings,
+    )
+    if payload.decision in ("approve", "reject"):
+        # Both end the run without touching a model, so waiting here is cheap and the
+        # caller gets the real final status instead of a status it has to poll for.
+        await task
+        await session.refresh(run)
+    return ApprovalResultOut(run=RunSummaryOut.model_validate(run), recorded=True)
 
 
 # --- event stream ---------------------------------------------------------
@@ -292,11 +343,30 @@ def _unique(values) -> list[str]:
     return list(seen)
 
 
+def _warnings(run: WorkflowRun, steps: list[WorkflowStep]) -> list[str]:
+    """Run-level warnings first, then each step's, deduplicated and in order.
+
+    An engine warning explains the shape of the run; a step warning explains one step's
+    output. Reading them in that order is the order the page shows them in.
+    """
+    return _unique(
+        [
+            *(run.warnings_json or []),
+            *(
+                warning
+                for step in steps
+                for warning in ((step.output_json or {}).get("warnings") or [])
+            ),
+        ]
+    )
+
+
 def _run_payload(
     run: WorkflowRun,
     steps: list[WorkflowStep],
     sources: list[WorkflowSource],
     reviews: list[WorkflowReview],
+    approvals: list[WorkflowApproval] | None = None,
 ) -> dict:
     """The run as a plain dict, assembled once and used by both export formats."""
     citation_report = None
@@ -304,11 +374,7 @@ def _run_payload(
         output = step.output_json or {}
         if isinstance(output, dict) and output.get("citations"):
             citation_report = output["citations"]
-    warnings = _unique(
-        warning
-        for step in steps
-        for warning in ((step.output_json or {}).get("warnings") or [])
-    )
+    warnings = _warnings(run, steps)
     return {
         "id": str(run.id),
         "workflow_id": str(run.workflow_id),
@@ -340,6 +406,16 @@ def _run_payload(
             }
             for review in reviews
         ],
+        "approvals": [
+            {
+                "actor": approval.actor,
+                "decision": approval.decision,
+                "note": approval.note,
+                "round": approval.round,
+                "created_at": _iso(approval.created_at),
+            }
+            for approval in approvals or []
+        ],
     }
 
 
@@ -351,7 +427,7 @@ async def export_run(
     format: str = Query(default="md", pattern="^(md|json)$"),
 ) -> Response:
     """The finished run as Markdown or as the full JSON record (plan 9.4)."""
-    run, workflow, steps, sources, reviews = await service.load_run_bundle(
+    run, workflow, steps, sources, reviews, approvals = await service.load_run_bundle(
         session, user.id, run_id
     )
 
@@ -363,7 +439,7 @@ async def export_run(
         "status": workflow.status,
         "created_at": _iso(workflow.created_at),
     }
-    run_payload = _run_payload(run, steps, sources, reviews)
+    run_payload = _run_payload(run, steps, sources, reviews, approvals)
     step_payloads = [
         {
             "id": str(step.id),
@@ -415,6 +491,7 @@ async def export_run(
             events=[EventOut(**serialize(event)).model_dump(mode="json") for event in events],
             findings=run_payload["findings"],
             reviews=run_payload["reviews"],
+            approvals=run_payload["approvals"],
         )
         return JSONResponse(body, headers={"Content-Disposition": disposition})
 
@@ -425,6 +502,7 @@ async def export_run(
         sources=source_payloads,
         findings=run_payload["findings"],
         reviews=run_payload["reviews"],
+        approvals=run_payload["approvals"],
     )
     return Response(
         markdown,
