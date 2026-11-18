@@ -82,6 +82,7 @@ def render_markdown(
     sources: list[dict[str, Any]],
     findings: list[dict[str, Any]] | None = None,
     reviews: list[dict[str, Any]] | None = None,
+    approvals: list[dict[str, Any]] | None = None,
 ) -> str:
     lines: list[str] = []
     add = lines.append
@@ -176,6 +177,18 @@ def render_markdown(
             )
         add("")
 
+    if approvals:
+        # Written down even when the decision was "approve": an export that cannot say
+        # whether a person looked at this is missing the most important fact about it.
+        add("## Human approval")
+        add("")
+        for approval in approvals:
+            add(
+                f"- Round {approval.get('round')}: **{approval.get('decision')}**"
+                + (f" — {approval.get('note')}" if approval.get("note") else "")
+            )
+        add("")
+
     citation = run.get("citation_report") or {}
     if citation:
         add("## Citation check")
@@ -236,6 +249,7 @@ def render_json(
     events: list[dict[str, Any]] | None = None,
     findings: list[dict[str, Any]] | None = None,
     reviews: list[dict[str, Any]] | None = None,
+    approvals: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """The full record, as the plan asks: steps, sources, and usage included."""
     return {
@@ -250,4 +264,5 @@ def render_json(
         # dropped them would turn a `completed_with_findings` run into a clean one.
         "findings": findings or [],
         "reviews": reviews or [],
+        "approvals": approvals or [],
     }

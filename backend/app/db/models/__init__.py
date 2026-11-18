@@ -5,6 +5,7 @@ from app.db.models.user import User
 from app.db.models.workflow import (
     AgentEvent,
     Workflow,
+    WorkflowApproval,
     WorkflowReview,
     WorkflowRun,
     WorkflowSource,
@@ -16,6 +17,7 @@ __all__ = [
     "ProviderConfig",
     "User",
     "Workflow",
+    "WorkflowApproval",
     "WorkflowReview",
     "WorkflowRun",
     "WorkflowSource",

@@ -271,6 +271,16 @@ export interface RunReview {
   created_at: string
 }
 
+export type ApprovalDecision = 'approve' | 'revise' | 'reject'
+
+export interface RunApproval {
+  actor: string
+  decision: ApprovalDecision
+  note: string
+  round: number
+  created_at: string
+}
+
 export interface RunDetail extends WorkflowRunSummary {
   plan_json: Record<string, unknown> | null
   final_output: string | null
@@ -278,6 +288,10 @@ export interface RunDetail extends WorkflowRunSummary {
   sources: WorkflowSource[]
   findings: RunFinding[]
   reviews: RunReview[]
+  approvals: RunApproval[]
+  /** True while the run is parked at the human gate. */
+  awaiting_approval: boolean
+  warnings: string[]
 }
 
 export interface WorkflowDetail extends Workflow {
@@ -351,6 +365,13 @@ export const api = {
    */
   exportUrl: (id: string, format: 'md' | 'json') =>
     `/api/runs/${id}/export?format=${format}`,
+
+  /** Record a human decision at the gate. A revision re-enters the graph server-side. */
+  decideApproval: (id: string, decision: ApprovalDecision, note: string) =>
+    request<{ run: WorkflowRunSummary; recorded: boolean }>(`/api/runs/${id}/approval`, {
+      method: 'POST',
+      body: { decision, note },
+    }),
 
   cancelRun: (id: string) =>
     request<{ run: WorkflowRunSummary; cancellation_requested: boolean }>(

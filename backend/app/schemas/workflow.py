@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -132,6 +132,30 @@ class ReviewOut(BaseModel):
     created_at: datetime
 
 
+class ApprovalOut(BaseModel):
+    """A person's decision at the human gate (plan 5.8)."""
+
+    actor: str
+    decision: str
+    note: str
+    round: int
+    created_at: datetime
+
+
+class ApprovalIn(BaseModel):
+    """The decision itself. The note is required for `revise` and `reject`."""
+
+    decision: Literal["approve", "revise", "reject"]
+    note: str = Field(default="", max_length=4000)
+
+
+class ApprovalResultOut(BaseModel):
+    run: RunSummaryOut
+    #: True once the approval row is committed. The graph may still be catching up: an
+    #: approval finishes synchronously, a revision runs as a background task.
+    recorded: bool
+
+
 class RunDetailOut(RunSummaryOut):
     plan_json: dict[str, Any] | None
     final_output: str | None
@@ -142,6 +166,15 @@ class RunDetailOut(RunSummaryOut):
     findings: list[FindingOut] = Field(default_factory=list)
     #: Every verdict this run received, in round order.
     reviews: list[ReviewOut] = Field(default_factory=list)
+    #: The human decision, if this run reached the gate. Empty while it is still waiting.
+    approvals: list[ApprovalOut] = Field(default_factory=list)
+    #: What a reviewer looking at the parked draft would be deciding on, so the page can
+    #: show it without a second request.
+    awaiting_approval: bool = False
+    #: Run-level warnings plus every step's, deduplicated. Engine warnings (a skipped
+    #: branch, a refused extra revision) belong to no step, so the client cannot assemble
+    #: this list without the server's help.
+    warnings: list[str] = Field(default_factory=list)
 
 
 class EventOut(BaseModel):

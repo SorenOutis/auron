@@ -984,7 +984,8 @@ This is the milestone to protect. Everything before it is scaffolding; everythin
 - Fact Checker with the two-stage check.
 - Reviewer with the three-verdict rule and bounded revisions.
 - Revision runs and `completed_with_findings`.
-- Human approval pause.
+- Human approval pause — a checkpointed gate with approve / revise / reject, resumable
+  from the run row after a restart.
 
 **Deliverable:** Auron produces a reviewed result with evidence, revision history, and honest labelling of unresolved findings.
 

@@ -45,6 +45,14 @@ class Plan(BaseModel):
     include_review: bool = Field(
         default=False, description="Whether the draft should be reviewed before completion"
     )
+    require_approval: bool = Field(
+        default=False,
+        description=(
+            "Whether a person must approve the draft before it is delivered. Set this when "
+            "the output will be acted on rather than read: a paid bill, a public statement, "
+            "a decision that is expensive to reverse."
+        ),
+    )
     output_format: OutputFormat = "markdown"
     max_revision_rounds: int = Field(default=2, ge=0, le=5)
     notes: str = Field(default="", description="Why these choices were made")
