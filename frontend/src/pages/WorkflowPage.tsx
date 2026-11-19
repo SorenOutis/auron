@@ -28,6 +28,16 @@ const ACTIVE: RunStatus[] = [
  *  record, not this list, is the complete history. */
 const MAX_EVENTS = 50
 
+/** `final_output` holds each draft as soon as the writer produces one, so a run that is
+ *  parked at the gate or still verifying has text there. Calling it a deliverable before
+ *  anyone approved it tells the reader the work is finished when it is what they are being
+ *  asked to judge. */
+function outputLabelFor(run: RunDetail): string {
+  if (run.awaiting_approval) return 'Draft — awaiting your decision'
+  if (run.status === 'completed' || run.status === 'completed_with_findings') return 'Deliverable'
+  return 'Draft so far'
+}
+
 function statusTone(status: RunStatus): { glyph: string; tone: string; label: string } {
   if (status === 'completed') return { glyph: 'glyph-ok', tone: 'text-moss', label: 'completed' }
   if (status === 'completed_with_findings')
@@ -370,6 +380,7 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
   }
 
   const status = statusTone(run?.status ?? workflow.status)
+  const outputLabel = run !== null ? outputLabelFor(run) : 'Deliverable'
   const active = run !== null && isActive(run.status)
   const cancelRequested = run?.cancel_requested_at != null
   const finishedSteps = run?.steps.filter((step) => step.status === 'completed').length ?? 0
@@ -703,7 +714,7 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
             <section aria-labelledby="output-heading">
               <div className="flex items-baseline justify-between">
                 <h2 id="output-heading" className="label-micro">
-                  Deliverable
+                  {outputLabel}
                 </h2>
                 <span className="font-mono text-[10px] text-ink-600">
                   {run.final_output.split(/\s+/).filter(Boolean).length} words

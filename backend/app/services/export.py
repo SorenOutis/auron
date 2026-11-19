@@ -16,6 +16,8 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
+from app.workflows.states import is_terminal
+
 _SLUG_STRIP = re.compile(r"[^a-z0-9]+")
 
 
@@ -74,6 +76,14 @@ def _cell(value: Any) -> str:
     return text.replace("|", "\\|").replace("\n", " ")
 
 
+def _body_heading(run: dict[str, Any]) -> str:
+    if run.get("awaiting_approval"):
+        return "Draft awaiting approval"
+    if is_terminal(run.get("status") or ""):
+        return "Deliverable"
+    return "Draft so far"
+
+
 def render_markdown(
     *,
     workflow: dict[str, Any],
@@ -113,7 +123,11 @@ def render_markdown(
     add("")
 
     body = (run.get("final_output") or "").strip()
-    add("## Deliverable")
+    # A run that is parked at the human gate, or still working, has text under
+    # `final_output` — the writer stores each draft there as soon as it exists. Calling
+    # that a deliverable tells the reader it is finished when it is the thing they are
+    # being asked to judge.
+    add(f"## {_body_heading(run)}")
     add("")
     if body:
         add(body)

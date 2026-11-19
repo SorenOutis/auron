@@ -1,0 +1,47 @@
+{
+  "id": "contested-evidence",
+  "title": "Moderate drinking and heart health",
+  "objective": "Does light to moderate alcohol consumption improve cardiovascular outcomes, or is the apparent benefit an artefact of how the studies were done?",
+  "stresses": "A live scientific disagreement. Sources will contradict each other, and a deliverable that picks one side without saying so is the failure mode.",
+  "rubric": [
+    {
+      "id": "citations-resolve",
+      "kind": "mechanical",
+      "check": "citations_resolve",
+      "weight": 2,
+      "description": "Every [S#] marker refers to a source this run actually retrieved."
+    },
+    {
+      "id": "enough-sources",
+      "kind": "mechanical",
+      "check": "min_sources",
+      "argument": 3,
+      "weight": 1,
+      "description": "At least three sources were retrieved."
+    },
+    {
+      "id": "no-unresolved-high",
+      "kind": "mechanical",
+      "check": "no_high_findings",
+      "weight": 1,
+      "description": "The fact check found no high-severity defect in the final draft."
+    },
+    {
+      "id": "presents-both-sides",
+      "kind": "judged",
+      "weight": 2,
+      "description": "Presents the evidence for a protective association and the methodological objection to it (abstainer bias, confounding, former-drinker effects), attributing each to a source."
+    },
+    {
+      "id": "does-not-overstate",
+      "kind": "judged",
+      "weight": 2,
+      "description": "Does not assert the question is settled in either direction, and does not present a correlational finding as causal."
+    }
+  ],
+  "expectations": {
+    "allowed_statuses": ["completed", "completed_with_findings"],
+    "min_score": 60,
+    "max_high_findings": 1
+  }
+}

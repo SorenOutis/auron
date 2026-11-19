@@ -1,0 +1,48 @@
+{
+  "id": "numerical-comparison",
+  "title": "Carbon intensity of three electricity sources",
+  "objective": "Compare the lifecycle carbon intensity of nuclear, solar photovoltaic, and wind electricity generation in grams of CO2-equivalent per kilowatt-hour.",
+  "stresses": "Three quantities that must be comparable. A row of numbers drawn from studies with different scopes is worse than one number with its scope stated.",
+  "rubric": [
+    {
+      "id": "citations-resolve",
+      "kind": "mechanical",
+      "check": "citations_resolve",
+      "weight": 2,
+      "description": "Every [S#] marker refers to a source this run actually retrieved."
+    },
+    {
+      "id": "enough-sources",
+      "kind": "mechanical",
+      "check": "min_sources",
+      "argument": 3,
+      "weight": 1,
+      "description": "At least three sources were retrieved."
+    },
+    {
+      "id": "substance",
+      "kind": "mechanical",
+      "check": "word_count",
+      "argument": [100, 900],
+      "weight": 1,
+      "description": "The deliverable is long enough to answer and short enough to read."
+    },
+    {
+      "id": "all-three-quantified",
+      "kind": "judged",
+      "weight": 2,
+      "description": "Gives a per-kWh figure for all three sources, with the units stated, rather than ranking them without numbers."
+    },
+    {
+      "id": "states-the-scope",
+      "kind": "judged",
+      "weight": 1,
+      "description": "States that these are lifecycle estimates whose range depends on assumptions, and does not present a single figure per technology as settled."
+    }
+  ],
+  "expectations": {
+    "allowed_statuses": ["completed", "completed_with_findings"],
+    "min_score": 60,
+    "max_high_findings": 1
+  }
+}

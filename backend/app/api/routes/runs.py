@@ -392,6 +392,9 @@ def _run_payload(
         "completed_at": _iso(run.completed_at),
         "cancel_requested_at": _iso(run.cancel_requested_at),
         "final_output": run.final_output,
+        # Part of the run, not just of the detail view: an export has to be able to say
+        # whether the text it is about to print has been approved yet.
+        "awaiting_approval": run.status == RunStatus.AWAITING_APPROVAL.value,
         "plan_json": run.plan_json,
         "warnings": warnings,
         "citation_report": citation_report,

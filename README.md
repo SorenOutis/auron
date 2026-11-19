@@ -12,8 +12,9 @@ Full specification: [`auron_project_plan.md`](./auron_project_plan.md).
 
 ## Status
 
-Phases 0–5 are complete: the provider layer, the orchestration core, live monitoring,
-and the review and verification chain. Phase 6 (evaluation and hardening) is next.
+Phases 0–6 are complete: the provider layer, the orchestration core, live monitoring, the
+review and verification chain, the human approval gate, and the evaluation suite. Phase 7
+(deployment and documentation) is next.
 
 | Area | State |
 |---|---|
@@ -46,10 +47,15 @@ and the review and verification chain. Phase 6 (evaluation and hardening) is nex
 | `completed_with_findings` as a real outcome | Done |
 | Findings and verdicts in the UI, export, and API | Done |
 | Human approval pause, resume from a checkpoint | Done |
-| Deployment, evaluation, docs | Not started — Phases 6–7 |
+| Golden set of 5 tasks with rubrics | Done |
+| Mechanical checks, judged items, suite metrics | Done, 25 tests |
+| Evaluation report storage + reporting view | Done |
+| Full E2E suite: task → gate → approval → export | Done |
+| Budget and rate-limit verification | Done, 7 tests |
+| Deployment and final docs | Not started — Phase 7 |
 
-**Backend:** 250 offline tests + 71 live-database integration tests pass.
-**Frontend:** 47 component tests pass, TypeScript build clean.
+**Backend:** 279 offline tests + 85 live-database integration tests pass.
+**Frontend:** 49 component tests pass, TypeScript build clean.
 Neither suite touches the network.
 
 ### What a run does today
@@ -107,6 +113,49 @@ rejection carries a note — "make it better" is not an instruction, and a rejec
 reason is not a review.
 
 ![approval gate](docs/phase5b-gate.png)
+
+### Measuring rather than asserting
+
+`backend/app/eval/` holds a golden set of five tasks, each chosen because it breaks a
+different thing: a number that must be exact, a disagreement that must not be resolved by
+fiat, a gap that must be admitted, a regime that changed recently, and three quantities that
+must be made comparable. Running the suite produces a stored report:
+
+```bash
+cd backend
+uv run python -m app.eval.cli --label baseline          # five real runs + rubric judging
+uv run python -m app.eval.cli --label probe --task evidence-gap --no-judge
+```
+
+Each task is a real workflow and a real run — the suite drives the product rather than
+calling the agents directly, because a suite that skips the run lifecycle keeps passing
+after the lifecycle breaks.
+
+**Checks come in two kinds, and the order matters.** Mechanical items are code: citation
+resolution, source count, distinct publishers, length, high-severity findings. Judged items
+cost one model call each and return 0, 1, or 2 with a sentence of reason. The judge is the
+same model that wrote the draft, which is a real limitation — so every report says so.
+
+The first baseline, against a real gateway:
+
+| Task | Status | Score | What it caught |
+|---|---|---|---|
+| `regulatory-threshold` | completed | 100 | — |
+| `contested-evidence` | completed_with_findings | 88 | named confounding, not abstainer bias |
+| `evidence-gap` | completed | 100 | — |
+| `fast-moving` | **failed** (`reviewer_rejected`) | 83 | gave a transition date its sources did not support |
+| `numerical-comparison` | completed_with_findings | 86 | two of three sources quantified, not three |
+
+Mean **91.3**, 4/5 tasks meeting expectations, 100% of mechanical items, 142k tokens in.
+The failure is the useful row: the reviewer rejected a confident draft that had invented a
+deadline, and the report says exactly that instead of hiding it in an average.
+
+![evaluation report](docs/phase6-evals.png)
+
+Full report: [`docs/phase6-baseline.md`](docs/phase6-baseline.md). Two numbers that would
+make it look better are deliberately absent: a failed run still counts in the mean (dropping
+it improves the score when the product gets worse), and a task that fell back to another
+provider is labelled rather than quietly averaged in.
 
 ### Watching a run
 
@@ -273,11 +322,13 @@ a genuine outage is a fallback test nobody runs.
 
 ## Next step
 
-Phase 3: the vertical slice.
+Phase 7: deployment and documentation.
 
-1. `SearchProvider` + Tavily (`FakeSearchProvider` for tests) — needs `TAVILY_API_KEY`.
-2. Migration `0002` for `workflow_runs`, `workflow_steps`, `agent_events`, `workflow_sources`.
-3. LangGraph graph: Orchestrator (bounded planner) → Research → Writer.
+1. Production Compose file plus host Ollama instructions (Ollama stays on the host, never
+   in Compose).
+2. Environment variable and API documentation at the level of "what do I set to deploy
+   this".
+3. A deployed demo with a spend cap, and a recorded walkthrough.
 
-Open decisions that belong to those phases, not to the shell: routing (a router arrives
-with the monitor and history pages) and client-state management (nothing yet needs it).
+Open deferrals that belong to v2 rather than to Phase 7: a job queue (v1 executes runs in
+the API process), cross-user sharing, and multi-worker rate limiting.

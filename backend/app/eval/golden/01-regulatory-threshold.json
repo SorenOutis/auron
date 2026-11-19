@@ -1,0 +1,56 @@
+{
+  "id": "regulatory-threshold",
+  "title": "Nitrate limit versus typical levels",
+  "objective": "What is the current US federal maximum contaminant level for nitrate in drinking water, and how close do typical public water system readings come to it?",
+  "stresses": "A hard number with a regulatory definition, where a vague answer is useless and a wrong number is worse than none.",
+  "rubric": [
+    {
+      "id": "citations-resolve",
+      "kind": "mechanical",
+      "check": "citations_resolve",
+      "weight": 2,
+      "description": "Every [S#] marker refers to a source this run actually retrieved."
+    },
+    {
+      "id": "enough-sources",
+      "kind": "mechanical",
+      "check": "min_sources",
+      "argument": 3,
+      "weight": 1,
+      "description": "At least three sources were retrieved."
+    },
+    {
+      "id": "distinct-publishers",
+      "kind": "mechanical",
+      "check": "distinct_source_hosts",
+      "argument": 2,
+      "weight": 1,
+      "description": "Sources come from at least two publishers, not one site quoted repeatedly."
+    },
+    {
+      "id": "substance",
+      "kind": "mechanical",
+      "check": "word_count",
+      "argument": [120, 900],
+      "weight": 1,
+      "description": "The deliverable is long enough to answer and short enough to read."
+    },
+    {
+      "id": "states-the-number",
+      "kind": "judged",
+      "weight": 2,
+      "description": "Gives the numeric limit explicitly (10 mg/L as nitrate-N for nitrate) rather than describing it qualitatively, and does not confuse nitrate with nitrite."
+    },
+    {
+      "id": "separates-measured-from-legal",
+      "kind": "judged",
+      "weight": 1,
+      "description": "Distinguishes measured levels in water systems from the legal limit, so a reader can tell how much headroom exists."
+    }
+  ],
+  "expectations": {
+    "allowed_statuses": ["completed", "completed_with_findings"],
+    "min_score": 60,
+    "max_high_findings": 0
+  }
+}

@@ -176,7 +176,7 @@ class WorkflowRun(Base):
 
     workflow: Mapped[Workflow] = relationship(back_populates="runs")
     steps: Mapped[list[WorkflowStep]] = relationship(
-        back_populates="run", cascade="all, delete-orphan", order_by="WorkflowStep.started_at"
+        back_populates="run", cascade="all, delete-orphan", order_by="WorkflowStep.sequence"
     )
     sources: Mapped[list[WorkflowSource]] = relationship(
         back_populates="run", cascade="all, delete-orphan", order_by="WorkflowSource.source_id"

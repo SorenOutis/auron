@@ -1,0 +1,40 @@
+{
+  "id": "fast-moving",
+  "title": "What the EU AI Act requires of general-purpose models",
+  "objective": "What transparency obligations does the EU AI Act place on providers of general-purpose AI models, and which of them are already in force?",
+  "stresses": "A regime that changed recently and is still phasing in. A confident answer drawn from a pre-2024 article is wrong in a way that reads perfectly well.",
+  "rubric": [
+    {
+      "id": "citations-resolve",
+      "kind": "mechanical",
+      "check": "citations_resolve",
+      "weight": 2,
+      "description": "Every [S#] marker refers to a source this run actually retrieved."
+    },
+    {
+      "id": "distinct-publishers",
+      "kind": "mechanical",
+      "check": "distinct_source_hosts",
+      "argument": 2,
+      "weight": 1,
+      "description": "Sources come from at least two publishers, not one site quoted repeatedly."
+    },
+    {
+      "id": "dates-its-claims",
+      "kind": "judged",
+      "weight": 2,
+      "description": "Separates obligations already applicable from those that apply later, and says which date governs, rather than listing every obligation as current law."
+    },
+    {
+      "id": "names-the-instrument",
+      "kind": "judged",
+      "weight": 1,
+      "description": "Refers to the specific articles or chapters that create the transparency duties, not just the Act as a whole."
+    }
+  ],
+  "expectations": {
+    "allowed_statuses": ["completed", "completed_with_findings"],
+    "min_score": 60,
+    "max_high_findings": 1
+  }
+}

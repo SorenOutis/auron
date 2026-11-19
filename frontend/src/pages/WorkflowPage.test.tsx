@@ -184,6 +184,31 @@ describe('WorkflowPage', () => {
     expect(screen.getByText('[S1]')).toBeTruthy()
   })
 
+  it('calls a parked draft a draft, not a deliverable', async () => {
+    // `final_output` holds the writer's draft as soon as it exists, so a run waiting at
+    // the gate has text there. Labelling it "Deliverable" would tell the reader the work
+    // is finished at the exact moment they are being asked to judge it.
+    mockedApi.getRun.mockResolvedValue({
+      ...RUN,
+      status: 'awaiting_approval',
+      awaiting_approval: true,
+    })
+
+    render(<WorkflowPage workflowId="w1" />)
+
+    expect(await screen.findByText(/Draft — awaiting your decision/)).toBeTruthy()
+    expect(screen.queryByText('Deliverable')).toBeNull()
+  })
+
+  it('calls an unfinished draft a draft too', async () => {
+    mockedApi.getRun.mockResolvedValue({ ...RUN, status: 'fact_checking' })
+
+    render(<WorkflowPage workflowId="w1" />)
+
+    expect(await screen.findByText('Draft so far')).toBeTruthy()
+    expect(screen.queryByText('Deliverable')).toBeNull()
+  })
+
   it('reports a failed run with its error code and message', async () => {
     mockedApi.getRun.mockResolvedValue({
       ...RUN,

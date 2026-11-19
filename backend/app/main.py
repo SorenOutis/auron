@@ -17,7 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app import __version__
-from app.api.routes import auth, health, providers, runs, workflows
+from app.api.routes import auth, evals, health, providers, runs, workflows
 from app.core.errors import AuronError, ErrorCode
 from app.core.logging import configure_logging, set_request_id
 from app.core.settings import Settings, get_settings
@@ -131,6 +131,7 @@ def create_app(settings: Settings | None = None, *, seed: bool = True) -> FastAP
     app.include_router(providers.router)
     app.include_router(workflows.router)
     app.include_router(runs.router)
+    app.include_router(evals.router)
     return app
 
 
