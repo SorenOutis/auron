@@ -1018,15 +1018,32 @@ a transition date its sources did not support). Report: `docs/phase6-baseline.md
 **Deliverable:** Measured behavior rather than asserted behavior — a stored report with a
 per-item reason for every shortfall, and 8/8 mutation tests killed on the scoring layer.
 
-### Phase 7 — Deployment and Documentation (2–3 days)
+### Phase 7 — Deployment and Documentation (2–3 days) — Done, with one step unexecuted
 
-- Production Compose file, host Ollama instructions.
-- Environment variable documentation.
-- Architecture, API, and evaluation documentation.
-- Deployed demo with a spend cap.
-- README and demonstration recording.
+- Production Compose file, host Ollama instructions — `docker-compose.production.yml`,
+  `backend/Dockerfile` (uv `--locked`, non-root, migrations then uvicorn), `frontend/Dockerfile`
+  (node build → nginx), `frontend/nginx.conf` (SPA fallback, `/api` proxy with buffering off for
+  SSE, CSP and friends, immutable assets). Ollama stays on the host, documented rather than
+  containerized.
+- Environment variable documentation — `docs/CONFIGURATION.md`, and a test that fails when
+  `.env.example` documents a variable `Settings` never reads.
+- Architecture, API, and evaluation documentation — `docs/ARCHITECTURE.md`,
+  `docs/API.md`, `docs/EVALUATION.md`.
+- Deployed demo with a spend cap — `AURON_DAILY_TOKEN_CAP` enforced at run start: at the
+  ceiling, `409 spend_cap_reached` naming the cap and the day's spend, creating no run row.
+- README and demonstration — README rewritten for the deployed shape; a browser walkthrough
+  recorded as `docs/phase7-deployed-run.png` (a real run through the deployed path).
 
-**Deliverable:** A documented, deployed, reproducible release.
+**Not executed:** `docker compose up`. Docker's engine cannot start on the authoring machine
+(no WSL2 distribution), so the stack was never brought up. Everything around it was verified:
+the file parses and refuses a missing password; the image's exact uvicorn command runs in
+production mode against the real database; the real `nginx.conf` served the real build through
+nginx 1.29 over TLS; a browser logged in through it, ran a task, streamed the run, and reached
+`completed_with_findings`. The commands are in `docs/DEPLOYMENT.md#verification`, so the claim
+is reproducible rather than asserted.
+
+**Deliverable:** A documented, reproducible release — deployed shape verified end to end
+outside Compose; the first `docker compose up` remains the deployer's step.
 
 Total: roughly 25–35 working days part-time. The two endogenous risks to that estimate are search-tool integration surprises (Phase 3) and prompt iteration to make schemas validate reliably on the fallback model (Phase 5) — both are the kind of work that looks like one day and takes three.
 

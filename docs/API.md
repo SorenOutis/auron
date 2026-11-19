@@ -1,0 +1,155 @@
+# API
+
+Base path `/api`. Interactive docs are at `/api/docs`, the OpenAPI document at
+`/api/openapi.json`.
+
+Every response carries `X-Request-ID`; send your own to correlate, it is echoed back.
+
+## Errors
+
+One shape, everywhere, including uncaught exceptions:
+
+```json
+{
+  "error_code": "schema_validation",
+  "message": "the model answered with a tool call instead of content",
+  "details": { "tool": "memory_search" }
+}
+```
+
+`error_code` is a stable string from `app/core/errors.py`; `message` is for a person. Codes
+are grouped by where they come from: auth (`unauthenticated`, `forbidden`, `rate_limited`),
+resource (`not_found`, `conflict`, `validation_error`), lifecycle (`workflow_not_runnable`,
+`budget_exceeded`, `step_budget_exceeded`, `timeout`, `interrupted`, `reviewer_rejected`,
+`human_rejected`, `approval_not_pending`, `cancelled`, `spend_cap_reached`), providers
+(`provider_connection`, `provider_auth`, `provider_rate_limit`, `provider_quota`,
+`schema_validation`, `content_filter`), and tools (`search_unavailable`).
+
+Deployments do not leak internals: an unexpected exception returns `internal_error` with no
+traceback, and API keys are redacted from logs by structure, not by substring.
+
+## Auth
+
+The session is an HttpOnly cookie (`auron_session`), not a bearer token. It is `Secure`
+when `AURON_ENV=production`, so **a production deployment must be served over HTTPS** or
+the browser will not store it.
+
+| Method | Path | Notes |
+|---|---|---|
+| `POST` | `/api/auth/login` | `{email, password}` → sets the cookie. 401 `unauthenticated` on failure. |
+| `POST` | `/api/auth/logout` | clears the cookie |
+| `GET` | `/api/auth/me` | current user, or 401 |
+
+There is no registration endpoint. One account is seeded at startup from
+`AURON_ADMIN_EMAIL` / `AURON_ADMIN_PASSWORD_HASH`.
+
+## Health
+
+```bash
+curl -s http://127.0.0.1:8000/api/health
+```
+
+```json
+{"status":"ok","version":"0.1.0","checks":{"database":{"ok":true,"detail":"connection established"}}}
+```
+
+`status` is `degraded` when a check fails, and the check reports why. It never raises: a
+health endpoint that 500s cannot tell you the database is down.
+
+## Providers
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/api/providers` | rows include `last_test_ok` and `last_test_capabilities_json` |
+| `POST` | `/api/providers` | 201; the API key is encrypted before it is stored |
+| `GET` | `/api/providers/{id}` | 404 (not 403) for another account's provider |
+| `PATCH` | `/api/providers/{id}` | any edit clears the stored test verdict |
+| `DELETE` | `/api/providers/{id}` | |
+| `POST` | `/api/providers/{id}/test` | real call plus a structured-output probe |
+| `GET` | `/api/providers/{id}/models` | what the endpoint says it serves |
+
+`/test` is the only endpoint that reports `fallback_eligible`. A failure there names the
+mechanism, because "did not return valid JSON" and "answered with a tool call" point at
+different things to fix.
+
+## Workflows and runs
+
+| Method | Path | Notes |
+|---|---|---|
+| `POST` | `/api/workflows` | `{title, objective, instructions?}` → 201 |
+| `GET` | `/api/workflows` | paginated, newest first |
+| `GET` | `/api/workflows/{id}` | includes recent runs |
+| `POST` | `/api/workflows/{id}/run` | **requires `Idempotency-Key`**; 202 `{run, created}` |
+
+Starting a run can fail synchronously rather than queueing something that cannot start:
+
+| Status | Code | Cause |
+|---|---|---|
+| 409 | `workflow_not_runnable` | no provider, or no usable provider |
+| 409 | `run_already_active` | a run for this workflow is not terminal |
+| 409 | `spend_cap_reached` | today's spend reached `AURON_DAILY_TOKEN_CAP` |
+| 429 | `rate_limited` | burst limit on the run endpoint; `details.retry_after_s` |
+
+```bash
+curl -s -X POST http://127.0.0.1:8000/api/workflows/$WF/run \
+  -H "Idempotency-Key: $(uuidgen)" -H "Content-Type: application/json" -d '{}'
+```
+
+The `Idempotency-Key` is not ceremony: a double-clicked Run button would otherwise spend
+the budget twice. Reusing a key returns the existing run with `created: false`.
+
+## Reading a run
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/api/runs` | all runs for the account, paginated |
+| `GET` | `/api/runs/{id}` | run, steps, sources, findings, reviews, approvals, warnings |
+| `GET` | `/api/runs/{id}/events/replay` | **a bare list** of events, oldest first |
+| `GET` | `/api/runs/{id}/events` | SSE stream |
+| `POST` | `/api/runs/{id}/cancel` | 202; cancellation is cooperative |
+| `POST` | `/api/runs/{id}/approval` | 202; `{decision, note}` |
+| `GET` | `/api/runs/{id}/export?format=md\|json` | a document, not a JSON view |
+
+`GET /api/runs/{id}` returns `final_output`, the deliverable markdown (or the draft, when the
+run is parked — check `awaiting_approval` and `status` before calling it finished), plus
+`findings[]` shaped as `{kind, severity, detail, claim, source_ids}`.
+
+### The stream
+
+```
+event: step.started
+id: 42
+data: {"id":"...","type":"step.started","created_at":"...","payload":{...}}
+
+```
+
+- `Last-Event-ID` replays from `agent_events` before joining the live bus.
+- A client too far behind receives `resync` instead of a gap; refetch the run.
+- `:heartbeat` comment frames arrive every `SSE_HEARTBEAT_SECONDS` so proxies keep the
+  connection open.
+- The terminal event (`run.completed`, `run.completed_with_findings`, `run.failed`,
+  `run.cancelled`) is the signal to refetch authoritatively. The stream is a convenience;
+  the database is the record.
+
+### Approval
+
+```bash
+curl -s -X POST http://127.0.0.1:8000/api/runs/$RUN/approval \
+  -H "Content-Type: application/json" \
+  -d '{"decision":"revise","note":"Add the 2026 compliance deadline."}'
+```
+
+`approve` ships the stored draft unchanged. `revise` re-enters the writer with the note, and
+cannot exceed the plan's revision budget — it warns and delivers instead. `reject` fails the
+run with `human_rejected`. A `revise` or `reject` with no note is 422; a second decision on
+the same run is 409 `approval_not_pending`.
+
+## Evaluations
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/api/evals` | stored reports, newest first |
+| `GET` | `/api/evals/{id}` | one report; 404 for another account's |
+
+Read-only: the suite runs from the CLI (`python -m app.eval.cli`), because a five-task
+evaluation costs real money and should be an explicit act, not a button.

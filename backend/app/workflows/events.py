@@ -58,11 +58,14 @@ class EventBus:
 
     def subscribe(self, run_id: str) -> Subscriber:
         subscriber = Subscriber()
-        self._subscribers.setdefault(run_id, set()).add(subscriber)
+        # Coerced, not trusted: `publish` keys by `str(run_id)`, so a caller that passed a
+        # UUID would subscribe to a key nothing ever publishes to and then wait forever for
+        # events that were delivered to nobody.
+        self._subscribers.setdefault(str(run_id), set()).add(subscriber)
         return subscriber
 
     def unsubscribe(self, run_id: str, subscriber: Subscriber) -> None:
-        subscribers = self._subscribers.get(run_id)
+        subscribers = self._subscribers.get(str(run_id))
         if subscribers is None:
             return
         subscribers.discard(subscriber)
@@ -71,7 +74,7 @@ class EventBus:
             self._subscribers.pop(run_id, None)
 
     def publish(self, run_id: str, payload: dict[str, Any]) -> None:
-        for subscriber in list(self._subscribers.get(run_id, ())):
+        for subscriber in list(self._subscribers.get(str(run_id), ())):
             try:
                 subscriber.queue.put_nowait(payload)
             except asyncio.QueueFull:
@@ -83,7 +86,7 @@ class EventBus:
                 )
 
     def subscriber_count(self, run_id: str) -> int:
-        return len(self._subscribers.get(run_id, ()))
+        return len(self._subscribers.get(str(run_id), ()))
 
     def reset(self) -> None:
         self._subscribers.clear()
@@ -152,20 +155,49 @@ class EventRecorder:
         metadata: dict[str, Any] | None = None,
         step_id: Any = None,
     ) -> AgentEvent:
-        event = AgentEvent(
-            run_id=self.run_id,
-            workflow_step_id=step_id,
-            event_type=str(event_type),
-            message=message,
-            # Redacted like every other persisted payload: an event is a log line with
-            # a database row, and gets the same treatment.
-            metadata_json=redact(metadata or {}),
+        event = await self.stage(
+            event_type, message=message, metadata=metadata, step_id=step_id
         )
-        self.session.add(event)
+        await self.session.commit()
+        self.publish(event)
+        return event
+
+    async def stage(
+        self,
+        event_type: EventType | str,
+        *,
+        message: str | None = None,
+        metadata: dict[str, Any] | None = None,
+        step_id: Any = None,
+        event: AgentEvent | None = None,
+    ) -> AgentEvent:
+        """Add the event to the session without committing it or publishing it.
+
+        This exists so a state change and the event explaining it can land in a single
+        transaction. Writing the status first and the event second leaves a window where a
+        client polls, sees `awaiting_approval`, and finds no reason in the log — which is
+        exactly what a person looking at the screen would then report as a broken gate. The
+        window is real: it failed an end-to-end test in CI and passed locally, which is what
+        a race looks like.
+
+        The caller commits, then calls `publish`, so the rule that nothing is published
+        before it is durable still holds.
+        """
+        if event is None:
+            event = AgentEvent(
+                run_id=self.run_id,
+                workflow_step_id=step_id,
+                event_type=str(event_type),
+                message=message,
+                # Redacted like every other persisted payload: an event is a log line with
+                # a database row, and gets the same treatment.
+                metadata_json=redact(metadata or {}),
+            )
+            self.session.add(event)
         # Flush assigns the identity primary key; commit publishes nothing yet.
         await self.session.flush()
-        await self.session.commit()
-
-        payload = serialize(event)
-        self.bus.publish(str(self.run_id), payload)
         return event
+
+    def publish(self, event: AgentEvent) -> None:
+        """Push a committed event to live subscribers."""
+        self.bus.publish(str(self.run_id), serialize(event))

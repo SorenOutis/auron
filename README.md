@@ -12,9 +12,9 @@ Full specification: [`auron_project_plan.md`](./auron_project_plan.md).
 
 ## Status
 
-Phases 0–6 are complete: the provider layer, the orchestration core, live monitoring, the
-review and verification chain, the human approval gate, and the evaluation suite. Phase 7
-(deployment and documentation) is next.
+Phases 0–7 are complete: the provider layer, the orchestration core, live monitoring, the
+review and verification chain, the human approval gate, the evaluation suite, and a
+deployable release with documentation.
 
 | Area | State |
 |---|---|
@@ -51,11 +51,13 @@ review and verification chain, the human approval gate, and the evaluation suite
 | Mechanical checks, judged items, suite metrics | Done, 25 tests |
 | Evaluation report storage + reporting view | Done |
 | Full E2E suite: task → gate → approval → export | Done |
-| Budget and rate-limit verification | Done, 7 tests |
-| Deployment and final docs | Not started — Phase 7 |
+| Budget and rate-limit verification | Done, 10 tests |
+| Daily spend cap for a public deployment | Done, 3 tests |
+| Production Compose file, Dockerfiles, nginx config | Done — see the caveat below |
+| Architecture, API, configuration, deployment, evaluation docs | Done |
 
-**Backend:** 279 offline tests + 85 live-database integration tests pass.
-**Frontend:** 49 component tests pass, TypeScript build clean.
+**Backend:** 290 offline tests + 89 live-database integration tests pass.
+**Frontend:** 54 component tests pass, TypeScript build clean.
 Neither suite touches the network.
 
 ### What a run does today
@@ -183,10 +185,51 @@ workflow_not_runnable`; point it at an unreachable endpoint and the run fails wi
 - [uv](https://docs.astral.sh/uv/) (installed via `winget install astral-sh.uv`)
 - PostgreSQL 17 as a Windows service on port **5432** (service `postgresql-x64-17`)
 - Ollama — optional, only needed to exercise the local provider against a real model
-- Docker — optional; `docker-compose.yml` publishes a second Postgres on **5433**,
-  bound to loopback, for machines that prefer containers. It authenticates with
-  `trust` because it is a local throwaway instance, so no database password exists in
-  the repository.
+- Docker — optional for development; `docker-compose.yml` publishes a second Postgres on
+  **5433**, bound to loopback, for machines that prefer containers. It authenticates with
+  `trust` because it is a local throwaway instance, so no database password exists in the
+  repository. For a real deployment see [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
+
+## Documentation
+
+| Document | What it answers |
+|---|---|
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | how the pieces fit, and why runs execute in the API process |
+| [`docs/API.md`](docs/API.md) | every endpoint, the error taxonomy, the SSE contract |
+| [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) | every environment variable and what breaks without it |
+| [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | production Compose, TLS, backups, upgrades, troubleshooting |
+| [`docs/EVALUATION.md`](docs/EVALUATION.md) | the golden set, the scoring rules, what the suite cannot measure |
+
+## Deployment
+
+Three containers: PostgreSQL, the API, and nginx serving the built bundle and proxying
+`/api` on the same origin, so the session cookie never crosses sites.
+
+```bash
+cp .env.production.example .env.production     # generate the four secrets it names
+docker compose -f docker-compose.production.yml up -d --build
+curl -s http://localhost:8080/api/health
+```
+
+Migrations run from the backend entrypoint before uvicorn starts, so the container reports
+healthy only once the schema matches the code. In production the app **refuses to boot**
+without `AURON_SECRET_KEY`, `AURON_JWT_SECRET`, and `AURON_ADMIN_PASSWORD_HASH`, and the
+session cookie is `Secure` — a plain-HTTP deployment has broken logins by design.
+
+**A deployed URL needs `AURON_DAILY_TOKEN_CAP`.** The per-run budgets bound one run; nothing
+else bounds the next twenty. At the ceiling, starting a run returns `409 spend_cap_reached`
+naming the cap and the day's spend, and creates no run.
+
+**The Compose stack has not been run.** Docker's engine cannot start on the machine this was
+written on (no WSL2 distribution is installed), so `docker compose up` was never executed
+here. Everything around it was: the Compose file parses and refuses a missing password, the
+image's exact uvicorn command runs in production mode against a real database and returns a
+`Secure` cookie, and the real `frontend/nginx.conf` served the real build through nginx 1.29
+over TLS while a browser logged in, ran a task, watched the stream, and reached
+`completed_with_findings` — 15 346 in / 1 830 out tokens, six sources. Details and the exact
+commands are in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md#verification).
+
+![deployed run](docs/phase7-deployed-run.png)
 
 ## Quick start
 
@@ -244,34 +287,49 @@ with the failing check named — the API does not refuse to boot.
 ## Layout
 
 ```text
-auron_project_plan.md     Technical specification (v1.1)
-docker-compose.yml        Postgres on :5433 (for machines that prefer containers)
+auron_project_plan.md            Technical specification (v1.1)
+docker-compose.yml               Postgres on :5433, development only
+docker-compose.production.yml    Postgres + API + nginx, the deployment
+.env.example                     Development template
+.env.production.example          Deployment template
+docs/                            architecture, API, configuration, deployment, evaluation
 backend/
-  alembic/                migration environment + versions
+  Dockerfile                     uv sync --locked, non-root, migrations then uvicorn
+  docker/entrypoint.sh           alembic upgrade head, then exec
+  alembic/versions/              0001 initial … 0006 eval_reports
   app/
-    api/                  deps (Annotated), routes: health, auth
-    core/                 settings, errors, redaction, security, crypto, logging
-    db/                   base, session, models, seed
-    providers/            protocol, openai_compat, ollama, fake, resolver
-    schemas/              request/response contracts
-    services/             user lookups
-    main.py               app factory, error handlers, request IDs
-  tests/                  unit + API tests (offline) + integration/ (live DB)
+    agents/                      orchestrator, researcher, analyst, writer,
+                                 fact_checker (2 stages), reviewer, common
+    api/routes/                  health, auth, providers, workflows, runs, evals
+    core/                        settings, errors, redaction, security, crypto,
+                                 logging, ratelimit
+    db/                          base, session, models, seed
+    eval/                        golden set, checks, scoring, judge, runner, cli
+    providers/                   protocol, openai_compat, ollama, fake, resolver
+    search/                      SearchProvider protocol, tavily, fake, sanitize
+    services/                    users, providers, workflows, export, evals
+    workflows/                   engine (graph, budgets, checkpoints), events, states
+  tests/                         offline suite + integration/ (live database)
 frontend/
+  Dockerfile                     node build → nginx
+  nginx.conf                     SPA fallback, /api proxy, SSE without buffering, CSP
   src/
-    components/           AppShell
-    features/auth/        AuthContext, LoginPage
-    pages/                DashboardPage, ProviderSettingsPage
-    lib/api.ts            typed client + ApiError
-    test/setup.ts         jsdom cleanup
+    components/                  AppShell, Markdown (hand-rolled, no raw HTML)
+    features/auth/               AuthContext, LoginPage
+    pages/                       Dashboard, Workflow, ProviderSettings, Evals
+    lib/                         api.ts (typed client), events.ts (SSE)
 ```
 
 ## Environment
 
-Copy `.env.example` to `.env` before running anything that needs credentials.
-Development mode starts without credentials so a fresh clone can run the tests;
-production refuses to start without `AURON_SECRET_KEY`, `AURON_JWT_SECRET`, and
-`AURON_ADMIN_PASSWORD_HASH` (see `app/core/settings.py`).
+Copy `.env.example` to `.env` for development; `.env.production.example` to
+`.env.production` for a deployment. Development starts without credentials so a fresh clone
+can run the tests; production refuses to start without `AURON_SECRET_KEY`,
+`AURON_JWT_SECRET`, and `AURON_ADMIN_PASSWORD_HASH`.
+
+Every variable is documented in [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md), which a
+test keeps in sync with `Settings` — a documented variable the app never reads now fails CI.
+The ones that decide behaviour:
 
 | Variable | Purpose |
 |---|---|
@@ -279,9 +337,10 @@ production refuses to start without `AURON_SECRET_KEY`, `AURON_JWT_SECRET`, and
 | `AURON_SECRET_KEY` | Fernet key encrypting stored provider credentials |
 | `AURON_JWT_SECRET` | Session cookie signing |
 | `AURON_ADMIN_EMAIL` / `AURON_ADMIN_PASSWORD_HASH` | Seeded single-user account |
-| `DATABASE_URL` | Postgres connection string |
+| `DATABASE_URL` / `AURON_DB_*` | Full DSN, or the parts the app assembles one from |
 | `TAVILY_API_KEY` | Research agent search tool |
-| `MODEL_MAX_RETRIES` / `MODEL_TIMEOUT_S` | Per-call retry and timeout |
+| `AURON_DAILY_TOKEN_CAP` | Tokens per account per UTC day; `0` disables |
+| `MAX_TOKENS_PER_WORKFLOW` / `MAX_WALLCLOCK_SECONDS` | Per-run ceilings |
 | `FALLBACK_POLICY` | `disabled` / `connection_only` / `retryable` |
 
 ## Design notes worth knowing before extending this
@@ -322,13 +381,11 @@ a genuine outage is a fallback test nobody runs.
 
 ## Next step
 
-Phase 7: deployment and documentation.
+There is no Phase 8 in the plan; the remaining work is the honest version of "v2":
 
-1. Production Compose file plus host Ollama instructions (Ollama stays on the host, never
-   in Compose).
-2. Environment variable and API documentation at the level of "what do I set to deploy
-   this".
-3. A deployed demo with a spend cap, and a recorded walkthrough.
-
-Open deferrals that belong to v2 rather than to Phase 7: a job queue (v1 executes runs in
-the API process), cross-user sharing, and multi-worker rate limiting.
+1. **Run the Compose stack somewhere Docker actually works** and fix whatever the first
+   `up` reveals. This is the one unexecuted step in the whole project.
+2. A **second baseline** of the evaluation suite, to turn a point estimate into a spread.
+3. Deferrals that were named rather than hidden: a job queue (v1 executes runs in the API
+   process), a client router (deep links do not navigate), cross-user sharing, and
+   multi-worker rate limiting.

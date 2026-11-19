@@ -57,7 +57,9 @@ def test_production_refuses_to_start_without_secrets():
 
 
 def test_production_starts_with_all_secrets():
-    settings = build(auron_env="production", **SECRETS)
+    # A database credential is part of "all secrets": it left the DSN and became its own
+    # variable in Phase 7, so a deployment can no longer forget it silently.
+    settings = build(auron_env="production", postgres_password="secret", **SECRETS)
 
     settings.validate_for_startup()
 
@@ -74,3 +76,109 @@ def test_budget_defaults_match_the_plan():
     assert settings.max_revision_rounds == 2
     assert settings.max_tokens_per_workflow == 200_000
     assert settings.fallback_policy == "connection_only"
+
+
+def test_the_daily_spend_cap_reads_the_documented_variable(monkeypatch: pytest.MonkeyPatch):
+    """A cap nobody can set is not a cap.
+
+    `Settings` has no `env_prefix`, so the environment name is the field name upper-cased.
+    Every document said `AURON_DAILY_TOKEN_CAP` while the field was `daily_token_cap`, which
+    would have shipped a deployment guardrail that silently read nothing.
+    """
+    monkeypatch.setenv("AURON_DAILY_TOKEN_CAP", "4242")
+    assert Settings(_env_file=None).auron_daily_token_cap == 4242
+
+    monkeypatch.delenv("AURON_DAILY_TOKEN_CAP")
+    assert Settings(_env_file=None).auron_daily_token_cap == 0
+
+
+def test_every_documented_variable_is_a_real_setting():
+    """The template and the code must not drift apart.
+
+    `.env.example` is the file a deployer copies. A variable in it that `Settings` never
+    reads is worse than a missing one: it looks configured.
+    """
+    from pathlib import Path
+
+    template = Path(__file__).resolve().parents[2] / ".env.example"
+    documented = {
+        line.split("=", 1)[0].strip()
+        for line in template.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.lstrip().startswith("#") and "=" in line
+    }
+    known = {name.upper() for name in Settings.model_fields}
+    # Variables read by Compose or the shell rather than by the app itself.
+    external = {"AURON_DB_USER", "AURON_DB_NAME"}
+    unknown = documented - known - external
+    assert unknown == set(), f"documented but never read: {sorted(unknown)}"
+
+
+def test_the_dsn_is_assembled_from_parts_when_no_url_is_given():
+    """A password belongs in a variable, not inside a URL.
+
+    Supplying `AURON_DB_PASSWORD` rather than a full DSN keeps the credential out of any URL
+    written in a config file — and a secret scanner is right to flag
+    `postgresql://user:${PASSWORD}@host`, which is what this replaced.
+    """
+    settings = Settings(
+        _env_file=None,
+        auron_db_user="auron",
+        postgres_password="secret",
+        auron_db_host="db",
+        auron_db_port=5432,
+        auron_db_name="auron",
+    )
+    assert settings.database_url == "postgresql+asyncpg://auron:secret@db:5432/auron"
+
+
+def test_a_generated_password_survives_the_dsn():
+    """`openssl rand -hex` is safe, but a password a person chose may not be.
+
+    `@` splits the host, `:` splits the port, `/` splits the database. All three must be
+    percent-encoded or the connection fails with a message about the host.
+    """
+    from urllib.parse import unquote
+
+    settings = Settings(_env_file=None, postgres_password="p@ss:word/1", auron_db_host="db")
+    assert settings.database_url == "postgresql+asyncpg://auron:p%40ss%3Aword%2F1@db:5433/auron"
+    assert unquote("p%40ss%3Aword%2F1") == "p@ss:word/1"
+
+
+def test_an_explicit_url_wins_over_the_parts():
+    settings = Settings(
+        _env_file=None,
+        database_url="postgresql+asyncpg://someone@elsewhere:6000/other",
+        postgres_password="ignored",
+        auron_db_host="db",
+    )
+    assert settings.database_url == "postgresql+asyncpg://someone@elsewhere:6000/other"
+
+
+def test_the_development_default_needs_no_password():
+    # docker-compose.yml authenticates on loopback with trust, so the default DSN has none.
+    assert Settings(_env_file=None).database_url == (
+        "postgresql+asyncpg://auron@localhost:5433/auron"
+    )
+
+def test_production_refuses_a_database_without_a_credential():
+    """The deployment supplies POSTGRES_PASSWORD rather than a DSN, so this must be checked.
+
+    Before the DSN was assembled from parts, the password lived inside `DATABASE_URL` and
+    was impossible to forget. Splitting it out — to keep a credential out of a URL in a
+    config file — moves that responsibility here, where it can be tested.
+    """
+    settings = build(auron_env="production", **SECRETS)
+    with pytest.raises(RuntimeError, match="POSTGRES_PASSWORD"):
+        settings.validate_for_startup()
+
+
+def test_production_accepts_either_the_password_or_a_credentialed_dsn():
+    with_password = build(auron_env="production", postgres_password="secret", **SECRETS)
+    with_password.validate_for_startup()
+
+    with_dsn = build(
+        auron_env="production",
+        database_url="postgresql+asyncpg://auron:secret@db:5432/auron",
+        **SECRETS,
+    )
+    with_dsn.validate_for_startup()

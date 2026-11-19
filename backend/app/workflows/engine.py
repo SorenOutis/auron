@@ -350,8 +350,13 @@ class WorkflowEngine:
         merged: GraphState = {**state}
         merged.update(updates)  # type: ignore[typeddict-item]
         self.run.checkpoint_json = self._checkpoint(merged)
-        await self._enter(RunStatus.AWAITING_APPROVAL)
-        await self.events.emit(
+
+        # The status and the event that explains it are committed together. Written as two
+        # transactions, a client polling the run could see `awaiting_approval` and find no
+        # `approval.requested` in the log — a gate with no stated reason, which is precisely
+        # the defect the gate exists to avoid. That window failed a test in CI and passed
+        # locally, which is what a race looks like from the outside.
+        event = await self.events.stage(
             EventType.APPROVAL_REQUESTED,
             message="the run is waiting for a human decision",
             metadata={
@@ -363,6 +368,10 @@ class WorkflowEngine:
                 ),
             },
         )
+        self.run.status = RunStatus.AWAITING_APPROVAL.value
+        self.workflow.status = RunStatus.AWAITING_APPROVAL.value
+        await self.session.commit()
+        self.events.publish(event)
         raise AwaitingApproval()
 
     def _build_resume_graph(self):
@@ -1340,22 +1349,18 @@ class WorkflowEngine:
             status = RunStatus.FAILED
         assert_transition(current, status)
 
-        self.run.status = status.value
-        self.workflow.status = status.value
-        if error_code is not None:
-            self.run.error_code = error_code.value
-            self.run.error_message = message
-
-        await self.session.commit()
-
+        # Same reason as the approval gate: a run that reads as finished but has no terminal
+        # event in its log is a record with a hole in it, and the hole is only visible to a
+        # client that asks in the wrong millisecond.
         terminal_event = {
             RunStatus.COMPLETED: EventType.RUN_COMPLETED,
             RunStatus.COMPLETED_WITH_FINDINGS: EventType.RUN_COMPLETED_WITH_FINDINGS,
             RunStatus.FAILED: EventType.RUN_FAILED,
             RunStatus.CANCELLED: EventType.RUN_CANCELLED,
         }.get(status)
+        staged = None
         if terminal_event is not None:
-            await self.events.emit(
+            staged = await self.events.stage(
                 terminal_event,
                 message=message or f"run {status.value}",
                 metadata={
@@ -1371,6 +1376,16 @@ class WorkflowEngine:
                     "revision_rounds": self.revision_rounds,
                 },
             )
+
+        self.run.status = status.value
+        self.workflow.status = status.value
+        if error_code is not None:
+            self.run.error_code = error_code.value
+            self.run.error_message = message
+
+        await self.session.commit()
+        if staged is not None:
+            self.events.publish(staged)
 
         logger.info(
             "run %s finished as %s (%s in / %s out tokens)",
