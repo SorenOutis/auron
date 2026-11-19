@@ -5,6 +5,7 @@ import type { View } from './components/AppShell'
 import { AuthProvider, useAuth } from './features/auth/AuthContext'
 import { LoginPage } from './features/auth/LoginPage'
 import { DashboardPage } from './pages/DashboardPage'
+import { EvalsPage } from './pages/EvalsPage'
 import { ProviderSettingsPage } from './pages/ProviderSettingsPage'
 import { WorkflowPage } from './pages/WorkflowPage'
 
@@ -38,7 +39,7 @@ function Routes() {
 
   return (
     <AppShell current={view} onNavigate={setView}>
-      {view === 'dashboard' ? (
+      {view === 'dashboard' && (
         <DashboardPage
           onManageProviders={() => setView('providers')}
           onOpenWorkflow={(id) => {
@@ -46,9 +47,9 @@ function Routes() {
             setView('workflow')
           }}
         />
-      ) : (
-        <ProviderSettingsPage />
       )}
+      {view === 'providers' && <ProviderSettingsPage />}
+      {view === 'evals' && <EvalsPage />}
     </AppShell>
   )
 }

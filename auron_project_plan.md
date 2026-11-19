@@ -989,14 +989,34 @@ This is the milestone to protect. Everything before it is scaffolding; everythin
 
 **Deliverable:** Auron produces a reviewed result with evidence, revision history, and honest labelling of unresolved findings.
 
-### Phase 6 — Evaluation and Hardening (3–4 days)
+### Phase 6 — Evaluation and Hardening (3–4 days) — Done
 
-- Golden set of 5 tasks with rubrics.
-- Metrics computation and a simple reporting view.
-- Full E2E suite.
-- Budget and rate-limit verification.
+- Golden set of 5 tasks with rubrics — `backend/app/eval/golden/*.json`. Each task targets a
+  different failure mode (an exact number, a live disagreement, an evidence gap, a recently
+  changed regime, comparable quantities), and every task carries at least one **mechanical**
+  item so no task is scored purely on a model's opinion.
+- Metrics computation and a simple reporting view — mechanical checks in code
+  (`citations_resolve`, `min_sources`, `distinct_source_hosts`, `word_count`,
+  `no_high_findings`, `required_sections`), judged items scored 0–2 with a reason, weighted
+  task scores, suite aggregate, `eval_reports` table (migration `0006`), `GET /api/evals`
+  and an Evaluations page.
+- Full E2E suite — `tests/integration/test_e2e.py` walks one task from creation through the
+  approval gate, delivery, export, and history, asserting the *final* state at each step.
+- Budget and rate-limit verification — `tests/integration/test_budgets.py` reaches every
+  ceiling (wallclock, sources, retries, token, step) and asserts the run stops with the right
+  error code **and** a `budget.exceeded` event; the run endpoint's 429 is asserted to create
+  no run row.
 
-**Deliverable:** Measured behavior rather than asserted behavior.
+Two rules keep the number honest: a failed run stays in the mean (dropping it improves the
+score exactly when the product gets worse), and a task measured through the fallback
+provider is labelled, never silently averaged in.
+
+First baseline on a real gateway: mean **91.3**, 4/5 tasks meeting expectations, 100% of
+mechanical items — with one genuine failure (the reviewer rejected a draft that had invented
+a transition date its sources did not support). Report: `docs/phase6-baseline.md`.
+
+**Deliverable:** Measured behavior rather than asserted behavior — a stored report with a
+per-item reason for every shortfall, and 8/8 mutation tests killed on the scoring layer.
 
 ### Phase 7 — Deployment and Documentation (2–3 days)
 

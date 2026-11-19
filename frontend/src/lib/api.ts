@@ -294,6 +294,75 @@ export interface RunDetail extends WorkflowRunSummary {
   warnings: string[]
 }
 
+/** Suite-level numbers. Aggregation happens server-side, and stays deliberately blunt. */
+export interface EvalAggregate {
+  tasks?: number
+  mean_score?: number
+  min_score?: number
+  max_score?: number
+  tasks_meeting_expectations?: number
+  mechanical_pass_rate?: number | null
+  judged_mean?: number | null
+  judged_items?: number
+  failed_tasks?: string[]
+  error_codes?: string[]
+  total_tokens_in?: number
+  total_tokens_out?: number
+  median_duration_s?: number | null
+  findings?: Record<string, number>
+  judge?: string
+}
+
+export interface EvalRubricItem {
+  id: string
+  kind: 'mechanical' | 'judged'
+  weight: number
+  description: string
+  points: number
+  max_points: number
+  passed: boolean
+  detail: string
+}
+
+export interface EvalTaskResult {
+  task_id: string
+  title: string
+  status: string
+  score: number
+  passed_expectations: boolean
+  run_id: string | null
+  model_name: string | null
+  error_code: string | null
+  duration_s: number
+  tokens_in: number
+  tokens_out: number
+  steps: number
+  sources: number
+  findings: Record<string, number>
+  notes: string[]
+  items: EvalRubricItem[]
+}
+
+export interface EvalReportSummary {
+  id: string
+  label: string
+  suite: string
+  model_name: string | null
+  provider_type: string | null
+  created_at: string
+  aggregate: EvalAggregate
+}
+
+export interface EvalReport extends EvalReportSummary {
+  results: EvalTaskResult[]
+  notes: string[]
+}
+
+export interface EvalReportList {
+  items: EvalReportSummary[]
+  total: number
+}
+
 export interface WorkflowDetail extends Workflow {
   runs: WorkflowRunSummary[]
 }
@@ -372,6 +441,11 @@ export const api = {
       method: 'POST',
       body: { decision, note },
     }),
+
+  /** Stored evaluation reports. Read-only: a suite of real runs is started from the CLI. */
+  listEvals: () => request<EvalReportList>('/api/evals'),
+
+  getEval: (id: string) => request<EvalReport>(`/api/evals/${id}`),
 
   cancelRun: (id: string) =>
     request<{ run: WorkflowRunSummary; cancellation_requested: boolean }>(

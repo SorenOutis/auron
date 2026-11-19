@@ -135,7 +135,7 @@ async def _steps(session, run_id: str) -> list[WorkflowStep]:
             await session.execute(
                 select(WorkflowStep)
                 .where(WorkflowStep.run_id == uuid.UUID(run_id))
-                .order_by(WorkflowStep.started_at)
+                .order_by(WorkflowStep.sequence)
             )
         )
         .scalars()

@@ -139,6 +139,33 @@ def test_markdown_states_a_missing_deliverable_instead_of_printing_nothing():
     assert "**Error:** `provider_connection`" in markdown
 
 
+def test_markdown_calls_a_parked_draft_a_draft_not_a_deliverable():
+    """Found while writing the E2E test.
+
+    `final_output` holds each draft as soon as the writer produces one, so a run waiting at
+    the human gate has text there. Exporting it under "## Deliverable" told the reader the
+    work was finished at the moment they were being asked to approve it.
+    """
+    markdown = _render(
+        run={
+            "final_output": "# Draft\n\nA claim [S1].\n",
+            "status": "awaiting_approval",
+            "awaiting_approval": True,
+        }
+    )
+
+    assert "## Draft awaiting approval" in markdown
+    assert "## Deliverable" not in markdown
+
+
+def test_markdown_calls_a_half_finished_run_a_draft_too():
+    markdown = _render(
+        run={"final_output": "# Draft\n\nA claim [S1].\n", "status": "fact_checking"}
+    )
+
+    assert "## Draft so far" in markdown
+
+
 def test_markdown_includes_warnings_and_budgets():
     markdown = _render()
 

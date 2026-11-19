@@ -131,7 +131,7 @@ async def run_workflow(scripted: dict[str, str | list[str]], **plan_overrides) -
                     await session.execute(
                         select(WorkflowStep)
                         .where(WorkflowStep.run_id == uuid.UUID(run["id"]))
-                        .order_by(WorkflowStep.started_at)
+                        .order_by(WorkflowStep.sequence)
                     )
                 )
                 .scalars()

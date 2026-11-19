@@ -2,13 +2,14 @@ import type { ReactNode } from 'react'
 
 import { useAuth } from '../features/auth/AuthContext'
 
-export type View = 'dashboard' | 'providers' | 'workflow'
+export type View = 'dashboard' | 'providers' | 'evals' | 'workflow'
 
 // The workflow view is reached from the dashboard, so it is not a nav destination —
 // clicking it while inside a workflow would have nowhere to go.
 const NAV: { view: Exclude<View, 'workflow'>; label: string }[] = [
   { view: 'dashboard', label: 'Dashboard' },
   { view: 'providers', label: 'Providers' },
+  { view: 'evals', label: 'Evaluations' },
 ]
 
 export function AppShell({
