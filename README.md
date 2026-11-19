@@ -114,7 +114,15 @@ mechanical citation finding, or open twice for the same run. A revision request 
 rejection carries a note — "make it better" is not an instruction, and a rejection with no
 reason is not a review.
 
-![approval gate](docs/phase5b-gate.png)
+![approval gate](docs/phase7-real-gate.png)
+
+The gate above is a real run against a real model that decided the output needed a human:
+the objective said the notice would go out under the utility's name, so the planner set
+`require_approval`, the writer refused to invent facts about the utility and produced a
+template, the fact checker filed a medium finding for a draft with no citations, and the run
+stopped with 14 686 tokens already spent rather than spending the rest. Approving it shipped
+the stored draft unchanged — the hash of the text before the decision and after delivery is
+the same string.
 
 ### Measuring rather than asserting
 
@@ -151,6 +159,10 @@ The first baseline, against a real gateway:
 Mean **91.3**, 4/5 tasks meeting expectations, 100% of mechanical items, 142k tokens in.
 The failure is the useful row: the reviewer rejected a confident draft that had invented a
 deadline, and the report says exactly that instead of hiding it in an average.
+
+Run three times — once through the gateway's routing alias, twice pinned to a single model —
+the mean landed at 91.3, 96.7 and 97.5, while individual tasks moved by up to 17 points with
+nothing changed. The mean is usable; a one-run, one-task improvement is not.
 
 ![evaluation report](docs/phase6-evals.png)
 

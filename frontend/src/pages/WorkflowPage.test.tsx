@@ -563,6 +563,8 @@ describe('WorkflowPage', () => {
     render(<WorkflowPage workflowId="w1" />)
 
     expect(await screen.findByText('Checked the figures myself.')).toBeTruthy()
+    // A record reads as a record: the button says "Approve", the log says "approved".
+    expect(screen.getByText('approved')).toBeTruthy()
     expect(screen.queryByText('Approval required')).toBeNull()
   })
 

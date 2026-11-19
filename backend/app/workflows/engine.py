@@ -368,6 +368,10 @@ class WorkflowEngine:
                 ),
             },
         )
+        # A parked run has already spent most of its budget, and the person deciding
+        # whether to spend more is looking at this number. Leaving it at 0/0 until the
+        # decision lands told them the work was free.
+        await self._persist_totals()
         self.run.status = RunStatus.AWAITING_APPROVAL.value
         self.workflow.status = RunStatus.AWAITING_APPROVAL.value
         await self.session.commit()
@@ -1308,11 +1312,12 @@ class WorkflowEngine:
             return RunStatus.COMPLETED_WITH_FINDINGS
         return RunStatus.COMPLETED
 
-    async def _finish(
-        self, status: RunStatus, error_code: ErrorCode | None, message: str | None
-    ) -> None:
-        # Totals are recomputed from the step rows rather than trusted from counters,
-        # so a crash mid-step cannot leave a run claiming tokens it never spent.
+    async def _persist_totals(self) -> None:
+        """Write token totals from the step rows onto the run.
+
+        Recomputed rather than trusted from the in-memory counters, so a crash mid-step
+        cannot leave a run claiming tokens it never spent.
+        """
         totals = await self.session.execute(
             select(
                 func.coalesce(func.sum(WorkflowStep.tokens_in), 0),
@@ -1320,11 +1325,16 @@ class WorkflowEngine:
             ).where(WorkflowStep.run_id == self.run.id)
         )
         tokens_in, tokens_out = totals.one()
+        self.run.tokens_in = int(tokens_in or 0)
+        self.run.tokens_out = int(tokens_out or 0)
+
+    async def _finish(
+        self, status: RunStatus, error_code: ErrorCode | None, message: str | None
+    ) -> None:
+        await self._persist_totals()
 
         # Unique and in order: masking and resume warnings repeat across rounds otherwise.
         self.run.warnings_json = list(dict.fromkeys(self.warnings))
-        self.run.tokens_in = int(tokens_in or 0)
-        self.run.tokens_out = int(tokens_out or 0)
         self.run.fallback_used = bool(self.run.fallback_used or self.fallback_used)
         self.run.completed_at = datetime.now(UTC)
 

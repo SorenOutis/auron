@@ -92,6 +92,46 @@ The failure is the most useful row in the table. A confident draft invented a de
 reviewer rejected it, and the report says so instead of averaging it away. The reviewer
 rejection is the system working; the deliverable not existing is the system's honest answer.
 
+## Repeatability
+
+The suite has now been run three times: once against the gateway's routing alias
+(`auto/best-chat`, which answered as `gpt-6-luna`), then twice with the provider pinned to
+`cx/gpt-6-luna` so the two numbers describe the same model.
+
+| Task | baseline (alias) | pinned-1 | pinned-2 | range |
+|---|---|---|---|---|
+| `regulatory-threshold` | 100 | 100 | 100 | **0** |
+| `contested-evidence` | 87.5 | 100 (fallback) | 87.5 | 12.5 |
+| `evidence-gap` | 100 | 100 | 100 | **0** |
+| `fast-moving` | 83.3 (failed) | 83.3 | 100 | 16.7 |
+| `numerical-comparison` | 85.7 | 100 | 100 | 14.3 |
+| **mean** | **91.3** | **96.7** | **97.5** | **6.2** |
+
+Reports: [`docs/phase6-baseline.md`](phase6-baseline.md), [`docs/eval-pinned-1.md`](eval-pinned-1.md),
+[`docs/eval-pinned-2.md`](eval-pinned-2.md).
+
+What this says, and what it does not:
+
+- **The mean is coarse but usable; a single task's score is not.** Two tasks scored 100 in
+  every run. Three moved by 12–17 points on the same model with nothing changed. Treating a
+  one-run improvement of 10 points on `fast-moving` as a result would be reading noise.
+- **`fast-moving` flipping between `completed_with_findings` and `failed`** is the reviewer
+  making a borderline call on a borderline draft, not a coin toss in the code: one run's
+  draft asserted an unsupported transition date and was rejected; another's did not.
+- **The fallback can score better than the pin.** `contested-evidence` in pinned-1 was served
+  by the backup provider after the primary failed, and scored 100 — the only 100 that task
+  has ever had. One sample proves nothing, but "the primary is the better model" is not
+  something this suite supports.
+- **A high finding does not lower the score.** `fast-moving` in pinned-2 scored 100 while
+  carrying one high-severity finding; the mechanical `no_high_findings` item exists only on
+  the task that needs it. Score and severity are separate signals, and `expectations` is what
+  gates a run, not the number.
+
+**To pin the model before a comparison**, set the provider's model name to a concrete id from
+the endpoint's `/models` list (in this deployment `cx/gpt-6-luna`, not `gpt-6-luna` — the list
+is the authority, and an alias is a different model on a different day). Then run the suite
+twice, not once.
+
 ## What this suite does not measure
 
 - **The judge is the same model that wrote the draft.** Judged items therefore measure "does
