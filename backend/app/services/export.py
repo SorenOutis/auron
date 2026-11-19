@@ -76,6 +76,15 @@ def _cell(value: Any) -> str:
     return text.replace("|", "\\|").replace("\n", " ")
 
 
+#: A decision is a record, so it reads as one. "approve" is what the button says; the
+#: export describes what happened.
+_DECISION_WORDS = {
+    "approve": "approved",
+    "revise": "revision requested",
+    "reject": "rejected",
+}
+
+
 def _body_heading(run: dict[str, Any]) -> str:
     if run.get("awaiting_approval"):
         return "Draft awaiting approval"
@@ -197,10 +206,10 @@ def render_markdown(
         add("## Human approval")
         add("")
         for approval in approvals:
-            add(
-                f"- Round {approval.get('round')}: **{approval.get('decision')}**"
-                + (f" — {approval.get('note')}" if approval.get("note") else "")
-            )
+            decision = str(approval.get("decision"))
+            word = _DECISION_WORDS.get(decision, decision)
+            note = f" — {approval.get('note')}" if approval.get("note") else ""
+            add(f"- Round {approval.get('round')}: **{word}**{note}")
         add("")
 
     citation = run.get("citation_report") or {}

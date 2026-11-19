@@ -28,6 +28,13 @@ const ACTIVE: RunStatus[] = [
  *  record, not this list, is the complete history. */
 const MAX_EVENTS = 50
 
+// The button says "Approve"; the record says what happened.
+const DECISION_LABELS: Record<string, string> = {
+  approve: 'approved',
+  revise: 'revision requested',
+  reject: 'rejected',
+}
+
 /** `final_output` holds each draft as soon as the writer produces one, so a run that is
  *  parked at the gate or still verifying has text there. Calling it a deliverable before
  *  anyone approved it tells the reader the work is finished when it is what they are being
@@ -809,7 +816,7 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
                             : 'text-ochre'
                       }`}
                     >
-                      {approval.decision}
+                      {DECISION_LABELS[approval.decision] ?? approval.decision}
                     </span>
                   </span>
                   <span className="min-w-0 flex-1 text-[12px] leading-relaxed text-ink-400">

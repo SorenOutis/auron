@@ -107,26 +107,26 @@ async def parked_run(scripted: dict[str, str | list[str]] | None = None) -> Asyn
     built: list[ScriptedProvider] = []
     lifecycle = stack_lifecycle(provider_factory=factory_for(scripted or script(), built))
     async with lifecycle as stack, stack.client() as client:
-            workflow = await create_workflow(client)
-            started = await start_run(client, workflow["id"])
-            assert started.status_code == 202, started.text
-            run_id = started.json()["run"]["id"]
-            run = await wait_for_status(client, run_id, "awaiting_approval")
+        workflow = await create_workflow(client)
+        started = await start_run(client, workflow["id"])
+        assert started.status_code == 202, started.text
+        run_id = started.json()["run"]["id"]
+        run = await wait_for_status(client, run_id, "awaiting_approval")
 
-            async with stack.maker() as session:
-                row = await session.get(WorkflowRun, uuid.UUID(run_id))
-                checkpoint = row.checkpoint_json
-                steps = [step.step_key for step in await _steps(session, run_id)]
+        async with stack.maker() as session:
+            row = await session.get(WorkflowRun, uuid.UUID(run_id))
+            checkpoint = row.checkpoint_json
+            steps = [step.step_key for step in await _steps(session, run_id)]
 
-            yield {
-                "stack": stack,
-                "client": client,
-                "run": run,
-                "run_id": run_id,
-                "checkpoint": checkpoint,
-                "step_keys": steps,
-                "providers": built,
-            }
+        yield {
+            "stack": stack,
+            "client": client,
+            "run": run,
+            "run_id": run_id,
+            "checkpoint": checkpoint,
+            "step_keys": steps,
+            "providers": built,
+        }
 
 
 async def _steps(session, run_id: str) -> list[WorkflowStep]:
@@ -144,6 +144,28 @@ async def _steps(session, run_id: str) -> list[WorkflowStep]:
 
 
 # --- the pause ------------------------------------------------------------
+
+
+async def test_a_parked_run_reports_what_it_has_already_spent():
+    """Found on a real model: the gate showed "0 tokens" for work that cost 16 000.
+
+    Totals are written when a run finishes, so a parked run read as free at exactly the
+    moment a person is deciding whether to spend more on it.
+    """
+    built: list[ScriptedProvider] = []
+    async with (
+        stack_lifecycle(provider_factory=factory_for(script(), built)) as stack,
+        stack.client() as client,
+    ):
+        workflow = await create_workflow(client)
+        started = await start_run(client, workflow["id"])
+        run = await wait_for_status(client, started.json()["run"]["id"], "awaiting_approval")
+
+        step_in = sum(step["tokens_in"] for step in run["steps"])
+        step_out = sum(step["tokens_out"] for step in run["steps"])
+        assert step_in > 0, "the fixture must actually spend tokens for this to mean anything"
+        assert run["tokens_in"] == step_in
+        assert run["tokens_out"] == step_out
 
 
 async def test_a_run_parks_at_the_gate_instead_of_finishing():
@@ -246,9 +268,7 @@ async def test_requesting_a_revision_resumes_the_writer_with_the_human_note():
         assert row.checkpoint_json is None
 
         revised = next(step for step in steps if step.step_key == "writer.r1")
-        assert revised.input_json["revision_notes"] == [
-            "Say what the evidence does not cover."
-        ]
+        assert revised.input_json["revision_notes"] == ["Say what the evidence does not cover."]
         # The writer receives the human's note in the same shape as the reviewer's, so it
         # cannot tell — and does not need to — who asked.
         assert revised.input_json["round"] == 1
@@ -316,24 +336,24 @@ async def test_deciding_a_run_that_never_paused_is_refused():
     ungated = script(Plan=plan_json(require_approval=False))
     lifecycle = stack_lifecycle(provider_factory=factory_for(ungated, built))
     async with lifecycle as stack, stack.client() as client:
-            workflow = await create_workflow(client)
-            started = await start_run(client, workflow["id"])
-            run = await wait_for_terminal(client, started.json()["run"]["id"])
-            assert run["status"] == "completed", run
+        workflow = await create_workflow(client)
+        started = await start_run(client, workflow["id"])
+        run = await wait_for_terminal(client, started.json()["run"]["id"])
+        assert run["status"] == "completed", run
 
-            response = await client.post(
-                f"/api/runs/{run['id']}/approval",
-                json={"decision": "approve", "note": ""},
-            )
-            assert response.status_code == 409, response.text
-            assert response.json()["error_code"] == "approval_not_pending"
+        response = await client.post(
+            f"/api/runs/{run['id']}/approval",
+            json={"decision": "approve", "note": ""},
+        )
+        assert response.status_code == 409, response.text
+        assert response.json()["error_code"] == "approval_not_pending"
 
-            # Another account's run is indistinguishable from one that does not exist.
-            stranger = await client.post(
-                f"/api/runs/{uuid.uuid4()}/approval",
-                json={"decision": "approve", "note": ""},
-            )
-            assert stranger.status_code == 404, stranger.text
+        # Another account's run is indistinguishable from one that does not exist.
+        stranger = await client.post(
+            f"/api/runs/{uuid.uuid4()}/approval",
+            json={"decision": "approve", "note": ""},
+        )
+        assert stranger.status_code == 404, stranger.text
 
 
 # --- restart safety -------------------------------------------------------
@@ -492,10 +512,10 @@ async def test_a_reviewer_reject_is_not_offered_to_the_human():
     rejected = script(ReviewOutput=REJECT_JSON)
     lifecycle = stack_lifecycle(provider_factory=factory_for(rejected, built))
     async with lifecycle as stack, stack.client() as client:
-            workflow = await create_workflow(client)
-            started = await start_run(client, workflow["id"])
-            run = await wait_for_terminal(client, started.json()["run"]["id"])
+        workflow = await create_workflow(client)
+        started = await start_run(client, workflow["id"])
+        run = await wait_for_terminal(client, started.json()["run"]["id"])
 
-            assert run["status"] == "failed"
-            assert run["error_code"] == "reviewer_rejected"
-            assert run["approvals"] == []
+        assert run["status"] == "failed"
+        assert run["error_code"] == "reviewer_rejected"
+        assert run["approvals"] == []
