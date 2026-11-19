@@ -31,6 +31,7 @@ class ErrorCode(StrEnum):
     REVIEWER_REJECTED = "reviewer_rejected"
     HUMAN_REJECTED = "human_rejected"
     APPROVAL_NOT_PENDING = "approval_not_pending"
+    SPEND_CAP_REACHED = "spend_cap_reached"
     CANCELLED = "cancelled"
 
     # Providers (plan 6.3)

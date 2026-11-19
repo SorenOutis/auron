@@ -1,0 +1,83 @@
+# Production stack: Postgres, the API, and the built frontend behind nginx.
+#
+#   docker compose -f docker-compose.production.yml up -d --build
+#
+# Differences from docker-compose.yml, which stays a development toy:
+#   * Postgres has a real password and publishes no port to the host at all. Nothing
+#     outside the Compose network can reach it.
+#   * The database is not trusted-on-loopback; the credential comes from the environment
+#     and the file refuses to start without it.
+#   * Ollama is still not here. It belongs to the host (see docs/DEPLOYMENT.md), so the
+#     fallback path can point at a real local model without GPU passthrough and without a
+#     container that competes for the CPU that serves it.
+#
+# Only the frontend publishes a port. The API is reachable through nginx on /api, which is
+# also the only way the session cookie stays same-origin.
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    # The password comes from this file, not from a line in this YAML. A `*_PASSWORD:`
+    # assignment in committed configuration is the shape secret scanners exist to find,
+    # and they are right about it even when the value is an interpolation: the next person
+    # to copy the line pastes a real one. Postgres reads POSTGRES_PASSWORD from it and
+    # refuses to initialise if the file is missing.
+    env_file:
+      - path: .env.production
+        required: false
+    environment:
+      POSTGRES_USER: ${AURON_DB_USER:-auron}
+      POSTGRES_DB: ${AURON_DB_NAME:-auron}
+    volumes:
+      - auron-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${AURON_DB_USER:-auron} -d ${AURON_DB_NAME:-auron}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    # No `ports:`. Reachable from the other services as `db:5432`, and from nowhere else.
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      # Optional: every variable below can also be exported in the shell. Compose treats a
+      # missing env_file as a hard error, and requiring an empty file to exist is a trap
+      # for the first deployer.
+      - path: .env.production
+        required: false
+    environment:
+      AURON_ENV: production
+      AURON_DEBUG: "false"
+      # The DSN is assembled by the app from these, rather than written here as
+      # `user:password@host`. A credential pasted into a URL is a credential written down in
+      # a config file — and a secret scanner reads that shape correctly even when the value
+      # is an interpolation. One variable serves both services, so there is only one place
+      # to rotate it.
+      AURON_DB_HOST: db
+      AURON_DB_PORT: "5432"
+      AURON_DB_USER: ${AURON_DB_USER:-auron}
+      AURON_DB_NAME: ${AURON_DB_NAME:-auron}
+      # nginx terminates the browser connection and proxies /api on the same origin.
+      AURON_FRONTEND_ORIGIN: ${AURON_PUBLIC_ORIGIN:-http://localhost:8080}
+    expose:
+      - "8000"
+
+  web:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${AURON_HTTP_PORT:-8080}:8080"
+
+volumes:
+  auron-pgdata:

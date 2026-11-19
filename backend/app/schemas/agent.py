@@ -35,7 +35,13 @@ class Plan(BaseModel):
     on or off, which is why a bad plan degrades the run instead of endangering it.
     """
 
-    objective_restated: str = Field(description="The objective in one sentence, as understood")
+    #: Cheap to be strict about and expensive to be strict about, in the wrong direction.
+    #: This field is decoration — the researcher already falls back to the objective — and
+    #: requiring it threw away otherwise valid plans whenever a model answered with the
+    #: booleans only. Observed twice on a real provider before it was made optional.
+    objective_restated: str = Field(
+        default="", description="The objective in one sentence, as understood"
+    )
     include_analysis: bool = Field(
         default=False, description="Whether an analysis step between research and writing helps"
     )

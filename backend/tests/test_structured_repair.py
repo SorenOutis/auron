@@ -207,6 +207,36 @@ async def test_planner_failure_falls_back_to_the_default_plan():
     assert result.raw_output is not None
 
 
+async def test_a_plan_without_a_restated_objective_is_still_a_plan():
+    """Found on a real provider: the model answered with the booleans and nothing else.
+
+    `objective_restated` is decoration — the researcher already falls back to the objective
+    — so requiring it discarded a perfectly good decision about which branches to run and
+    silently ran the full pipeline instead. Observed twice against a real gateway.
+    """
+    payload = json.loads(valid_plan_json())
+    del payload["objective_restated"]
+    resolver_obj, _ = resolver(json.dumps(payload))
+
+    result = await plan_workflow(
+        resolver_obj,
+        objective="Summarise the Riverdale water report.",
+        instructions=None,
+        revision_round_limit=2,
+        max_tokens=500,
+    )
+
+    plan = result.output
+    assert isinstance(plan, Plan)
+    # The plan the model actually sent is used, not the default full plan.
+    assert plan.include_analysis is True
+    assert plan.include_fact_check is True
+    assert plan.max_revision_rounds == 2
+    # And the restatement is filled in so the stored plan reads sensibly.
+    assert plan.objective_restated == "Summarise the Riverdale water report."
+    assert not any("could not be validated" in warning for warning in result.warnings)
+
+
 async def test_plan_revision_rounds_are_clamped_to_the_budget():
     resolver_obj, _ = resolver(valid_plan_json(max_revision_rounds=5))
 

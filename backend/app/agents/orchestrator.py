@@ -90,6 +90,10 @@ async def plan_workflow(
 
     plan = result.output
     assert isinstance(plan, Plan)
+    # A model that omitted the restatement still answered the question that matters: which
+    # branches to run. Fill it from the objective so the stored plan reads sensibly.
+    if not plan.objective_restated.strip():
+        plan.objective_restated = objective.strip()[:400] or "Untitled task"
     if plan.max_revision_rounds > revision_round_limit:
         # Clamp from the budget side, not the prompt side. The plan matters for
         # display; the budget is what is actually enforced.

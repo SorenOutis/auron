@@ -15,7 +15,7 @@ import logging
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -483,6 +483,42 @@ async def _next_run_number(session: AsyncSession, workflow_id: uuid.UUID) -> int
     return int(latest or 0) + 1
 
 
+async def tokens_spent_today(session: AsyncSession, user_id: uuid.UUID) -> int:
+    """Tokens this account has spent since 00:00 UTC, across every workflow it owns.
+
+    Uses `created_at`, not `completed_at`: a run that is still going has already spent the
+    tokens it reports, and a cap that only counts finished work lets a long run slip under
+    it. Billed in + out because the operator pays for both.
+    """
+    midnight = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    total = await session.execute(
+        select(func.coalesce(func.sum(WorkflowRun.tokens_in + WorkflowRun.tokens_out), 0))
+        .join(Workflow, Workflow.id == WorkflowRun.workflow_id)
+        .where(Workflow.user_id == user_id, WorkflowRun.created_at >= midnight)
+    )
+    return int(total.scalar_one())
+
+
+async def _enforce_daily_cap(session: AsyncSession, user_id: uuid.UUID, settings: Settings) -> None:
+    """Refuse a new run once today's spend has reached the configured ceiling (plan 7).
+
+    A demo URL without this spends whatever a crawler or a forgotten browser tab can
+    reach. The per-run budget bounds one run; nothing else bounds the twenty after it.
+    """
+    cap = settings.auron_daily_token_cap
+    if cap <= 0:
+        return
+    spent = await tokens_spent_today(session, user_id)
+    if spent >= cap:
+        raise AuronError(
+            ErrorCode.SPEND_CAP_REACHED,
+            f"This account has reached its daily limit of {cap:,} tokens "
+            f"({spent:,} used today, measured in UTC). It resets at 00:00 UTC.",
+            status_code=409,
+            details={"cap": cap, "spent": spent},
+        )
+
+
 async def start_run(
     session: AsyncSession,
     workflow: Workflow,
@@ -524,6 +560,7 @@ async def start_run(
     # Refuse synchronously rather than queueing a run that cannot start. The engine
     # checks again before executing, because a provider can be deleted in between.
     await select_provider_configs(session, workflow)
+    await _enforce_daily_cap(session, workflow.user_id, settings)
 
     budgets = Budgets.from_settings(settings, budget_overrides)
     for attempt in (1, 2):
@@ -544,7 +581,8 @@ async def start_run(
             await session.rollback()
             if attempt == 2:
                 raise AuronError(
-                    ErrorCode.CONFLICT, "Could not allocate a run number; try again.",
+                    ErrorCode.CONFLICT,
+                    "Could not allocate a run number; try again.",
                     status_code=409,
                 ) from None
             continue
@@ -627,9 +665,7 @@ async def execute_run(run_id: uuid.UUID, settings: Settings) -> None:
             await engine.execute()
 
 
-async def execute_decision(
-    run_id: uuid.UUID, settings: Settings, decision: str, note: str
-) -> None:
+async def execute_decision(run_id: uuid.UUID, settings: Settings, decision: str, note: str) -> None:
     """Continue a run a person just decided on, in its own session."""
     async with get_sessionmaker()() as session:
         run = await session.get(WorkflowRun, run_id)

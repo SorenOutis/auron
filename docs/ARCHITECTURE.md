@@ -1,0 +1,133 @@
+# Architecture
+
+Auron is one process serving an HTTP API, plus a static frontend. Everything below is
+written down because the alternative — a diagram in someone's head — is how a codebase
+stops being explainable.
+
+```
+browser
+  │  HTTPS
+  ▼
+nginx (frontend container)          serves the built bundle, proxies /api
+  │  http://backend:8000
+  ▼
+uvicorn + FastAPI                    one process, no --reload, no worker pool
+  ├─ /api/auth, /api/providers, /api/workflows, /api/runs, /api/evals
+  ├─ services/            ownership checked on every query
+  ├─ workflows/engine.py  the graph: nodes, budgets, retries, checkpoints
+  ├─ agents/              orchestrator, researcher, analyst, writer,
+  │                       fact checker (2 stages), reviewer
+  ├─ providers/           ModelProvider protocol + resolver (primary → fallback)
+  ├─ search/              SearchProvider protocol; Tavily in production
+  └─ db/                  SQLAlchemy 2 async + Alembic
+        │
+        ├─ PostgreSQL 17   the record: runs, steps, sources, events, findings, approvals
+        └─ agent_events    append-only event log, streamed as SSE
+```
+
+## Why a single process
+
+Runs execute inside the API process (`asyncio.create_task`), not in a worker queue. That
+choice is deliberate for v1 and it costs something:
+
+- **Gained:** one process to deploy, no broker, no serializer between the engine and the
+  event bus, and a run that streams to the browser without a hop.
+- **Paid:** a restart interrupts in-flight runs, so startup has an orphan-recovery pass that
+  fails them with `interrupted` instead of leaving them `running` forever; and concurrency
+  is bounded by the process, so two API containers would double the effective run capacity
+  while the in-process rate limiter and the SSE bus would each only see half the traffic.
+
+A resumed run after a human approval is the same story: the checkpoint lives on the run row,
+so the second process can pick it up, which is why the gate survives a restart.
+
+## The run lifecycle
+
+```
+queued → planning → researching → [analysing] → writing
+       → [fact_checking] → [reviewing] → [awaiting_approval] → completed
+                                                            → completed_with_findings
+                                                            → failed
+                                                            → cancelled
+```
+
+Bracketed nodes are optional and toggled by the plan. The topology itself is compiled in
+`workflows/engine.py`; a model cannot add a node, reorder one, or raise a budget. What the
+Orchestrator may do is choose which optional branches run — a bad plan degrades the run
+instead of endangering it.
+
+Three terminal states, and the third is the point: `completed` means the checks passed,
+`completed_with_findings` means the work was delivered with a recorded objection, `failed`
+means it was not delivered. Findings are never silently dropped (`workflows/states.py`,
+`TERMINAL_STATUSES`).
+
+### Budgets and retries
+
+`Budgets` is built from settings at run start, then **frozen into `workflow_runs.budgets_json`**
+so a later settings change cannot retroactively change what a finished run was allowed to do.
+The engine checks the wallclock, token, step, source, and retry ceilings at node boundaries,
+which is why `tests/integration/test_budgets.py` reaches every ceiling rather than trusting
+the code to have one.
+
+Cancellation is cooperative: `POST /runs/{id}/cancel` writes a timestamp, and the engine
+looks at it between nodes. Nothing kills a coroutine mid-call — that would leave a provider
+request half-written and a step row lying about what happened.
+
+### The human gate
+
+`require_approval: true` on a plan parks the run with a **checkpoint** (`checkpoint_json`)
+holding the state the graph needs to continue. `POST /runs/{id}/approval` resumes it:
+`_build_resume_graph()` enters at `writer`, so approval ships the stored draft verbatim
+instead of re-running research that has already been paid for. `revise` re-enters the writer
+with the human's note; `reject` fails the run with `human_rejected`. One gate per run.
+
+## Providers and the fallback policy
+
+`ModelProvider` (`providers/base.py`) is the seam: `complete()` and `complete_structured()`
+plus a capability probe. Implementations: `openai_compat` (any OpenAI-compatible endpoint),
+`ollama`, and `fake` for tests.
+
+`ProviderResolver` holds a primary and an optional fallback and decides from the **error
+class**, not the HTTP status:
+
+| Error class | Falls back |
+|---|---|
+| `connection`, `timeout`, `rate_limit`, `quota`, `server` | yes (policy-dependent) |
+| `auth`, `invalid_config` | no |
+| `schema_validation`, `content_filter` | no |
+
+A fallback is eligible only if the structured-output probe passed — the model must return
+valid JSON for a schema, because every agent downstream of the orchestrator depends on it.
+When the resolver switches, the run records `fallback_used` and emits `provider.switched`;
+a fallback is never silent.
+
+## Data model
+
+| Table | Holds | Notes |
+|---|---|---|
+| `users` | one row per account | single-user deployment; ownership still checked on every query |
+| `provider_configs` | endpoints, encrypted API keys | any edit invalidates the stored test verdict |
+| `workflows` | the task: objective, instructions, plan overrides | |
+| `workflow_runs` | status, budgets, plan, tokens, findings, warnings, checkpoint | the record |
+| `workflow_steps` | one row per node execution | ordered by the engine-assigned `sequence` |
+| `workflow_sources` | retrieved sources, `S1..Sn` | citation labels are assigned here, not by a model |
+| `workflow_findings` / `workflow_reviews` / `workflow_approvals` | verification and the gate | findings are code-generated from verdicts |
+| `agent_events` | append-only event log | the source for SSE replay and exports |
+| `eval_reports` | stored evaluation reports | JSON; read-only API |
+
+Migrations `0001`–`0006`, each with a working `downgrade()` and constraint names set with
+`op.f()` so PostgreSQL sees the same name Alembic thinks it created.
+
+## Invariants worth knowing before changing anything
+
+1. **The database is the record; the stream is a convenience.** Events are committed before
+   they are published; a reconnecting client replays from `agent_events` by `Last-Event-ID`.
+2. **Citations are assigned by code.** The researcher may reference `S1..Sn`; it may not
+   invent one. The fact checker's stage 1 audit is mechanical for the same reason.
+3. **Models never file their own findings.** Stage-1 validity is code; stage-2 support
+   findings are built in code from per-claim verdicts, so a model cannot invent a severity.
+4. **Reviewer `approve` cannot survive a high-severity finding** — the code converts it.
+5. **The revision ceiling lives in the engine**, not in the prompt.
+6. **A disabled primary must not look like an action** — UI rule, enforced in CSS and tests.
+7. **Deliverable markdown is untrusted text** — rendered as React children, never as HTML.
+8. **Nothing in the test suite touches the network.** Every provider test uses
+   `httpx.MockTransport` or `FakeProvider`.

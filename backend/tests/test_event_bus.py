@@ -160,3 +160,66 @@ def test_format_sse_keeps_one_frame_per_line():
 )
 def test_terminal_event_detection(event_type: str, expected: bool):
     assert is_terminal_event({"type": event_type}) is expected
+
+# --- staging vs emitting --------------------------------------------------
+
+
+class _RecordingSession:
+    """Enough of an AsyncSession to see whether a commit happened."""
+
+    def __init__(self) -> None:
+        self.added: list[object] = []
+        self.commits = 0
+
+    def add(self, obj: object) -> None:
+        # A real row gets `created_at` from the server default; serialization reads it.
+        if getattr(obj, "created_at", None) is None:
+            obj.created_at = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+        if getattr(obj, "metadata_json", None) is None:
+            obj.metadata_json = {}
+        self.added.append(obj)
+
+    async def flush(self) -> None:
+        for index, obj in enumerate(self.added, start=1):
+            obj.id = index
+
+    async def commit(self) -> None:
+        self.commits += 1
+
+
+async def test_stage_does_not_commit_or_publish():
+    """A state change and the event explaining it must be able to share one transaction.
+
+    `approval.requested` used to be emitted after the parked status was committed, so a
+    client could poll between the two and find a gate with no reason in the log — the exact
+    confusion a human gate exists to prevent. It passed locally and failed in CI.
+    """
+    from app.workflows.events import EventRecorder
+
+    session = _RecordingSession()
+    bus = EventBus()
+    run_id = uuid.uuid4()
+    subscriber = bus.subscribe(run_id)
+    recorder = EventRecorder(session=session, run_id=run_id, bus=bus)
+
+    event = await recorder.stage("approval.requested", message="waiting")
+
+    assert len(session.added) == 1
+    assert event.id == 1, "flush should have assigned an identity"
+    assert session.commits == 0, "staging must not commit on its own"
+    assert subscriber.queue.empty(), "nothing is published before it is durable"
+
+
+async def test_emit_commits_before_it_publishes():
+    from app.workflows.events import EventRecorder
+
+    session = _RecordingSession()
+    bus = EventBus()
+    run_id = uuid.uuid4()
+    subscriber = bus.subscribe(run_id)
+    recorder = EventRecorder(session=session, run_id=run_id, bus=bus)
+
+    await recorder.emit("run.completed", message="done")
+
+    assert session.commits == 1
+    assert not subscriber.queue.empty(), "a committed event reaches live subscribers"

@@ -13,8 +13,10 @@ its limit deliberately and clear its history rather than hammering the real ceil
 from __future__ import annotations
 
 import asyncio
+import uuid
 
 import pytest
+from sqlalchemy import func, select
 from workflow_stack import (
     DEFAULT_SCRIPT,
     ScriptedProvider,
@@ -74,9 +76,7 @@ async def test_a_wallclock_ceiling_stops_the_run_and_is_recorded():
         stack.client() as client,
     ):
         workflow = await create_workflow(client)
-        started = await start_run(
-            client, workflow["id"], budgets={"max_wallclock_seconds": 1}
-        )
+        started = await start_run(client, workflow["id"], budgets={"max_wallclock_seconds": 1})
         assert started.status_code == 202, started.text
         run = await wait_for_terminal(client, started.json()["run"]["id"])
         events = await _events(client, run["id"])
@@ -156,9 +156,7 @@ async def test_a_retry_budget_of_zero_fails_the_run_on_the_first_provider_error(
 
     async with stack_lifecycle(provider_factory=factory) as stack, stack.client() as client:
         workflow = await create_workflow(client)
-        started = await start_run(
-            client, workflow["id"], budgets={"max_step_retries": 1}
-        )
+        started = await start_run(client, workflow["id"], budgets={"max_step_retries": 1})
         run = await wait_for_terminal(client, started.json()["run"]["id"])
 
     assert run["status"] == "failed"
@@ -209,6 +207,145 @@ async def test_the_run_endpoint_refuses_a_burst_and_creates_no_run_for_the_refus
     assert body["details"]["retry_after_s"] >= 1
     # Two runs were allowed; the refused request did not create a third row.
     assert count == 2
+
+
+# --- the deployed spend cap ----------------------------------------------
+
+
+async def test_the_daily_cap_refuses_a_new_run_and_creates_no_row():
+    """The cap a public demo needs: the per-run budget does not bound the next run."""
+    async with stack_lifecycle() as stack, stack.client() as client:
+        workflow = await create_workflow(client)
+
+        # Spend something first, with the cap disabled, so the test does not depend on
+        # guessing what a scripted reply costs.
+        first = await start_run(client, workflow["id"])
+        assert first.status_code == 202, first.text
+        await wait_for_terminal(client, first.json()["run"]["id"])
+
+        async with stack.maker() as session:
+            spent = (
+                (
+                    await session.execute(
+                        select(WorkflowRun.tokens_in + WorkflowRun.tokens_out).where(
+                            WorkflowRun.workflow_id == uuid.UUID(workflow["id"])
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        spent_total = sum(spent)
+        # A cap test on a fixture that spends nothing proves nothing.
+        assert spent_total > 0
+
+        original_cap = stack.settings.auron_daily_token_cap
+        stack.settings.auron_daily_token_cap = spent_total  # exactly at the ceiling
+        try:
+            refused = await start_run(client, workflow["id"])
+        finally:
+            stack.settings.auron_daily_token_cap = original_cap
+
+        async with stack.maker() as session:
+            count = (
+                await session.execute(
+                    select(func.count())
+                    .select_from(WorkflowRun)
+                    .where(WorkflowRun.workflow_id == uuid.UUID(workflow["id"]))
+                )
+            ).scalar_one()
+
+    assert refused.status_code == 409
+    body = refused.json()
+    assert body["error_code"] == "spend_cap_reached"
+    # The message has to name both numbers: an operator told "limit reached" without them
+    # cannot tell a breached cap from a broken one.
+    assert f"{spent_total:,}" in body["message"]
+    assert body["details"] == {"cap": spent_total, "spent": spent_total}
+    assert count == 1
+
+
+async def test_a_run_still_going_counts_against_the_cap():
+    """Found by mutation testing: counting only completed runs lets a long run slip under.
+
+    The spend a running run has already incurred is real, so `created_at` is the column that
+    matters. This test marks an existing run as still going and gives it tokens, which is
+    what a long run looks like from the outside.
+    """
+    async with stack_lifecycle() as stack, stack.client() as client:
+        first = await create_workflow(client, objective="Sit in progress.")
+        second = await create_workflow(client, objective="Try while that one is going.")
+
+        started = await start_run(client, first["id"])
+        run_id = started.json()["run"]["id"]
+        await wait_for_terminal(client, run_id)
+
+        # Put the run back in flight, with spend, but no completed_at — exactly the state
+        # the cap must still count.
+        async with stack.maker() as session:
+            row = (
+                await session.execute(
+                    select(WorkflowRun).where(WorkflowRun.id == uuid.UUID(run_id))
+                )
+            ).scalar_one()
+            row.status = "researching"
+            row.completed_at = None
+            row.tokens_in = 900
+            row.tokens_out = 100
+            await session.commit()
+
+        original_cap = stack.settings.auron_daily_token_cap
+        stack.settings.auron_daily_token_cap = 500
+        try:
+            refused = await start_run(client, second["id"])
+        finally:
+            stack.settings.auron_daily_token_cap = original_cap
+
+    assert refused.status_code == 409
+    body = refused.json()
+    assert body["error_code"] == "spend_cap_reached"
+    assert body["details"]["spent"] >= 1000
+
+
+async def test_the_cap_is_per_account_not_per_workflow():
+    """Spending in one workflow must count against the cap in another."""
+    async with stack_lifecycle() as stack, stack.client() as client:
+        first_workflow = await create_workflow(client, objective="Spend here.")
+        second_workflow = await create_workflow(client, objective="Try to spend here.")
+
+        started = await start_run(client, first_workflow["id"])
+        await wait_for_terminal(client, started.json()["run"]["id"])
+
+        original_cap = stack.settings.auron_daily_token_cap
+        stack.settings.auron_daily_token_cap = 1
+        try:
+            refused = await start_run(client, second_workflow["id"])
+        finally:
+            stack.settings.auron_daily_token_cap = original_cap
+
+        async with stack.maker() as session:
+            leftover = (
+                await session.execute(
+                    select(func.count())
+                    .select_from(WorkflowRun)
+                    .where(WorkflowRun.workflow_id == uuid.UUID(second_workflow["id"]))
+                )
+            ).scalar_one()
+
+    assert refused.status_code == 409
+    assert refused.json()["error_code"] == "spend_cap_reached"
+    assert leftover == 0
+
+
+async def test_a_zero_cap_means_no_cap():
+    async with stack_lifecycle() as stack, stack.client() as client:
+        workflow = await create_workflow(client)
+        stack.settings.auron_daily_token_cap = 0
+        started = await start_run(client, workflow["id"])
+        run = await wait_for_terminal(client, started.json()["run"]["id"])
+
+    assert started.status_code == 202
+    assert run["status"].startswith("completed")
 
 
 async def test_the_limiter_counts_per_account_not_globally():
