@@ -1215,6 +1215,12 @@ class WorkflowEngine:
         elif isinstance(exc, ProviderError):
             step.error_code = _PROVIDER_ERROR_CODES[exc.error_class].value
             step.error_message = str(exc)
+            if exc.fallback_attempted:
+                # The switch happened before the failure, so it is recorded before it —
+                # a failed run that quietly reached for the backup and found it down too
+                # must not read like a run that never tried.
+                step.fallback_triggered = True
+                step.fallback_reason = f"{exc.fallback_reason}: the fallback failed too"
         elif isinstance(exc, EngineError):
             step.error_code = exc.error_code.value
             step.error_message = exc.message
@@ -1222,6 +1228,13 @@ class WorkflowEngine:
             step.error_code = ErrorCode.INTERNAL.value
             step.error_message = f"{type(exc).__name__}: {exc}"
         await self.session.commit()
+        if step.fallback_triggered:
+            await self.events.emit(
+                EventType.PROVIDER_SWITCHED,
+                message="the fallback provider was tried and failed too",
+                metadata={"step_key": step.step_key, "reason": step.fallback_reason},
+                step_id=step.id,
+            )
         await self.events.emit(
             EventType.STEP_FAILED,
             message=step.error_message,
