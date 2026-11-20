@@ -107,6 +107,8 @@ class ProviderResolver:
                     f"primary: {primary_error}; "
                     f"fallback ({self._label(self.fallback)}): {fallback_error}"
                 ),
+                fallback_attempted=True,
+                fallback_reason=primary_error.error_class.value,
             ) from fallback_error
 
         switch = ProviderSwitch(

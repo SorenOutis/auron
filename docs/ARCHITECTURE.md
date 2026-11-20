@@ -100,6 +100,21 @@ valid JSON for a schema, because every agent downstream of the orchestrator depe
 When the resolver switches, the run records `fallback_used` and emits `provider.switched`;
 a fallback is never silent.
 
+Two facts are recorded separately, because they are different facts:
+
+- `workflow_steps.fallback_triggered` — the engine asked the fallback for this step. Set on
+  success *and* on failure, so a run whose primary and fallback both failed shows that it
+  tried rather than looking like a primary-only outage. Its `provider.switched` event says
+  the fallback was tried and failed too.
+- `workflow_runs.fallback_used` — what was delivered came from a provider other than the
+  primary. A run that reached for the fallback, failed there, and delivered nothing does not
+  claim otherwise.
+
+`tests/integration/test_fallback_policy.py` holds the matrix at the level of a run, with a
+fallback that is configured, eligible, and asserted to be untouched where the policy forbids
+it: a connection failure still delivers, while an `auth` or `schema_validation` failure ends
+the run instead of spending the backup's quota to hide a 401 or repeat a malformed reply.
+
 ## Data model
 
 | Table | Holds | Notes |

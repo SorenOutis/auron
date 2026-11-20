@@ -163,6 +163,35 @@ async def test_failing_fallback_raises_with_both_reasons():
     assert "fallback (openai:f)" in excinfo.value.detail
 
 
+async def test_a_double_failure_carries_that_the_fallback_was_tried():
+    """The engine cannot report what the resolver does not tell it.
+
+    A run whose primary and fallback both failed used to look exactly like a run whose
+    primary failed alone: the switch was only ever recorded on the success path.
+    """
+    primary = FakeProvider(fail_with=ErrorClass.CONNECTION, fail_times=10, model_name="p")
+    fallback = FakeProvider(
+        fail_with=ErrorClass.CONNECTION, fail_times=10, model_name="f"
+    )
+
+    with pytest.raises(ProviderError) as excinfo:
+        await build(primary, fallback, max_retries=0).complete(MESSAGES)
+
+    assert excinfo.value.fallback_attempted is True
+    assert excinfo.value.fallback_reason == ErrorClass.CONNECTION.value
+
+
+async def test_a_primary_only_failure_does_not_claim_a_fallback_attempt():
+    primary = FakeProvider(fail_with=ErrorClass.AUTH, fail_times=10, model_name="p")
+    fallback = FakeProvider(model_name="f")
+
+    with pytest.raises(ProviderError) as excinfo:
+        await build(primary, fallback, max_retries=0).complete(MESSAGES)
+
+    assert excinfo.value.fallback_attempted is False
+    assert excinfo.value.fallback_reason is None
+
+
 async def test_schema_is_forwarded_to_the_fallback():
     from pydantic import BaseModel
 

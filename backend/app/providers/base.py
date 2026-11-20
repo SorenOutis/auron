@@ -94,6 +94,8 @@ class ProviderError(Exception):
         status_code: int | None = None,
         provider_type: ProviderType | None = None,
         detail: str | None = None,
+        fallback_attempted: bool = False,
+        fallback_reason: str | None = None,
     ) -> None:
         super().__init__(message)
         self.error_class = error_class
@@ -101,6 +103,12 @@ class ProviderError(Exception):
         self.status_code = status_code
         self.provider_type = provider_type
         self.detail = detail
+        # Set when the resolver asked the fallback and it failed too. Without this, a total
+        # outage is indistinguishable from a primary-only one: the step never reaches the
+        # success path that records the switch, so the operator is told the backup was
+        # never tried while the engine had in fact already spent its quota.
+        self.fallback_attempted = fallback_attempted
+        self.fallback_reason = fallback_reason
 
     @property
     def retryable(self) -> bool:
