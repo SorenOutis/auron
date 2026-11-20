@@ -36,18 +36,32 @@ def get_search_factory() -> SearchFactory:
     return _search_factory
 
 
+#: Distinguishes "leave this one alone" from "restore the real one". Without it, a test
+#: that only wanted to swap the model silently got the real search provider back — which
+#: means a suite that is supposed to be offline quietly called Tavily on a machine that had
+#: the key, and failed with `search_unavailable` on CI, where it did not.
+_UNSET = object()
+
+
 def set_factories(
     *,
-    provider: ProviderFactory | None = None,
-    search: SearchFactory | None = None,
+    provider: ProviderFactory | None | object = _UNSET,
+    search: SearchFactory | None | object = _UNSET,
 ) -> None:
+    """Swap the builders a run uses.
+
+    An omitted argument is left as it was; passing `None` explicitly restores the real
+    implementation. `reset_factories()` restores both.
+    """
     global _provider_factory, _search_factory
-    _provider_factory = provider or build_provider
-    _search_factory = search or build_search_provider
+    if provider is not _UNSET:
+        _provider_factory = provider or build_provider  # type: ignore[assignment]
+    if search is not _UNSET:
+        _search_factory = search or build_search_provider  # type: ignore[assignment]
 
 
 def reset_factories() -> None:
-    set_factories()
+    set_factories(provider=None, search=None)
 
 
 def make_search_provider(settings: Settings) -> SearchProvider:

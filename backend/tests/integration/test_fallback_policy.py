@@ -49,15 +49,6 @@ def _factory(stack: Stack, failures: dict[uuid.UUID, tuple[ErrorClass, int]], **
     return build, made
 
 
-@pytest.fixture(autouse=True)
-def _search_is_fake():
-    runtime.set_factories(
-        search=lambda _s: __import__(
-            "app.search.fake", fromlist=["FakeSearchProvider"]
-        ).FakeSearchProvider()
-    )
-
-
 async def test_an_auth_failure_fails_the_run_instead_of_asking_the_fallback(stack: Stack):
     """A rejected key is a configuration decision, not an outage.
 
