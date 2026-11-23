@@ -6,17 +6,23 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.workflows.states import RUN_STATUSES, RunStatus
 
 
 class WorkflowCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
-    objective: str = Field(
-        min_length=10,
+    #: Optional since the title is enough to start: a blank objective means the title
+    #: (and any instructions) are the assignment. When one is given it still has to be
+    #: a real sentence, because a five-character objective produces a five-character plan.
+    objective: str | None = Field(
+        default=None,
         max_length=8000,
-        description="What the team of agents should produce. Be specific.",
+        description=(
+            "What the team of agents should produce. Be specific. Left blank, the title "
+            "and any instructions become the objective."
+        ),
     )
     instructions: str | None = Field(default=None, max_length=8000)
     primary_provider_id: uuid.UUID | None = None
@@ -24,6 +30,29 @@ class WorkflowCreate(BaseModel):
     #: Per-workflow budget overrides. Values are captured into the run at start, so
     #: changing settings later cannot retroactively alter a finished run (plan 5.7).
     budgets: dict[str, int] | None = None
+
+    @field_validator("title")
+    @classmethod
+    def _title_is_not_whitespace(cls, value: str) -> str:
+        value = value.strip()
+        if value == "":
+            raise ValueError("must not be blank")
+        return value
+
+    @field_validator("objective")
+    @classmethod
+    def _objective_or_none(cls, value: str | None) -> str | None:
+        """Empty means absent. A short one is refused rather than silently expanded."""
+        if value is None:
+            return None
+        value = value.strip()
+        if value == "":
+            return None
+        if len(value) < 10:
+            raise ValueError(
+                "must be at least 10 characters, or leave the objective blank to use the title"
+            )
+        return value
 
 
 class WorkflowOut(BaseModel):

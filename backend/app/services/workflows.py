@@ -363,6 +363,22 @@ async def decide_approval(
 # --- creation -------------------------------------------------------------
 
 
+def _effective_objective(payload) -> str:
+    """What the agents are actually asked for.
+
+    A blank objective is not an error: the title is the assignment, and any instructions
+    sharpen it. The composed text is what gets stored, so the record shows the real prompt
+    rather than leaving the objective empty and inventing it later at plan time.
+    """
+    if payload.objective:
+        return payload.objective
+    title = payload.title.strip()
+    instructions = (payload.instructions or "").strip()
+    if not instructions:
+        return title
+    return f"{title.rstrip('.')}. {instructions}"
+
+
 async def create_workflow(
     session: AsyncSession, user: User, payload, settings: Settings
 ) -> Workflow:
@@ -379,7 +395,7 @@ async def create_workflow(
     workflow = Workflow(
         user_id=user.id,
         title=payload.title.strip(),
-        objective=payload.objective.strip(),
+        objective=_effective_objective(payload),
         instructions=(payload.instructions or "").strip() or None,
         status="draft",
         primary_provider_id=payload.primary_provider_id,

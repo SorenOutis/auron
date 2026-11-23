@@ -76,10 +76,27 @@ different things to fix.
 
 | Method | Path | Notes |
 |---|---|---|
-| `POST` | `/api/workflows` | `{title, objective, instructions?}` → 201 |
+| `POST` | `/api/workflows` | `{title, objective?, instructions?}` → 201 |
 | `GET` | `/api/workflows` | paginated, newest first |
 | `GET` | `/api/workflows/{id}` | includes recent runs |
 | `POST` | `/api/workflows/{id}/run` | **requires `Idempotency-Key`**; 202 `{run, created}` |
+
+`objective` is optional, because a title is enough to start: left out (or blank), the
+stored objective is the title, with the instructions appended when there are any —
+`"Computer programming Java"` plus `"A syllabus for beginners, 600 words."` becomes
+`"Computer programming Java. A syllabus for beginners, 600 words."`. The composed text is
+what is stored, so the record shows the exact assignment the agents were given. A short
+objective that *is* supplied is refused rather than expanded:
+
+```bash
+curl -s -X POST http://127.0.0.1:8000/api/workflows -H 'Content-Type: application/json' \
+  -d '{"title": "Computer programming Java", "instructions": "A syllabus for beginners."}'
+# 201 {"objective": "Computer programming Java. A syllabus for beginners.", ...}
+```
+
+| Status | Code | Cause |
+|---|---|---|
+| 422 | `validation_error` | blank title, or an objective under 10 characters |
 
 Starting a run can fail synchronously rather than queueing something that cannot start:
 

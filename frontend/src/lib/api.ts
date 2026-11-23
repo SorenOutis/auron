@@ -374,7 +374,8 @@ export interface WorkflowList {
 
 export interface WorkflowCreateInput {
   title: string
-  objective: string
+  // Optional: left out, the title and any instructions become the objective.
+  objective?: string
   instructions?: string | null
 }
 

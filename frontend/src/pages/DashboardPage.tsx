@@ -71,7 +71,8 @@ function NewWorkflowForm({
     try {
       const workflow = await api.createWorkflow({
         title: title.trim(),
-        objective: objective.trim(),
+        // Sent only when written: a blank objective lets the title be the assignment.
+        ...(objective.trim() === '' ? {} : { objective: objective.trim() }),
         instructions: instructions.trim() === '' ? null : instructions.trim(),
       })
       onCreated(workflow)
@@ -115,20 +116,20 @@ function NewWorkflowForm({
 
       <div className="mt-5">
         <label htmlFor="workflow-objective" className="label-micro">
-          Objective
+          Objective (optional)
         </label>
         <textarea
           id="workflow-objective"
           value={objective}
           onChange={(event) => setObjective(event.target.value)}
-          required
-          minLength={10}
           rows={3}
           placeholder="Explain nitrate levels in Riverdale's water supply and what drives them."
           className="field resize-y"
+          aria-describedby="workflow-objective-hint"
         />
-        <p className="mt-1 text-[11px] text-ink-600">
+        <p id="workflow-objective-hint" className="mt-1 text-[11px] text-ink-600">
           State what should exist when the run finishes. The orchestrator plans from this.
+          Left blank, the title and instructions are used instead.
         </p>
       </div>
 
