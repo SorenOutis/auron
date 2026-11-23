@@ -167,9 +167,7 @@ async def test_a_completed_run_records_an_ordered_event_log(stack: Stack):
 
     # Every step announces itself and reports the model that answered it: that
     # attribution is the whole reason the event exists.
-    completed = [
-        event for event in events if event["type"] == "step.completed"
-    ]
+    completed = [event for event in events if event["type"] == "step.completed"]
     # Step keys carry their revision ("writer.r0"), so compare on the stem.
     assert {event["data"]["step_key"].split(".")[0] for event in completed} == {
         "orchestrator",
@@ -198,9 +196,7 @@ async def test_a_completed_run_records_an_ordered_event_log(stack: Stack):
         "fact_check",
         "review",
     }
-    assert {event["data"]["step_key"].split(".")[0] for event in completed} == set(
-        planned
-    )
+    assert {event["data"]["step_key"].split(".")[0] for event in completed} == set(planned)
 
     # The tool call records what search actually returned, not just that it ran.
     tool = next(event for event in events if event["type"] == "tool.called")
@@ -228,9 +224,11 @@ async def test_run_events_are_not_visible_to_another_account(stack: Stack):
     try:
         async with stack.client(other) as client:
             assert (await client.get(f"/api/runs/{run_id}/events/replay")).status_code == 404
-            assert (
-                await client.get(f"/api/runs/{run_id}/export?format=md")
-            ).status_code == 404
+            # Every export format is loaded through the same bundle, so ownership is
+            # checked once — but that is a claim about the code, so all of them are tried.
+            for export_format in ("md", "json", "docx", "pdf", "xlsx"):
+                response = await client.get(f"/api/runs/{run_id}/export?format={export_format}")
+                assert response.status_code == 404, export_format
             # And the history is scoped to the caller, not global.
             history = await client.get("/api/runs")
             assert history.json()["items"] == []
@@ -331,9 +329,7 @@ async def test_live_stream_tails_a_run_that_is_still_running(gated):
         run_id = (await start_run(client, workflow["id"])).json()["run"]["id"]
         await _wait_until_blocked(providers)
 
-        stream = _event_stream(
-            uuid.UUID(run_id), 0, request=_RequestStub(), heartbeat_s=0.05
-        )
+        stream = _event_stream(uuid.UUID(run_id), 0, request=_RequestStub(), heartbeat_s=0.05)
         frames: list[str] = []
         try:
             # The replay half: events already persisted when the client connected.
@@ -379,9 +375,7 @@ async def test_stream_stops_after_a_terminal_event_without_waiting_for_a_heartbe
         gate.set()
         await wait_for_terminal(client, run_id)
 
-        stream = _event_stream(
-            uuid.UUID(run_id), 0, request=_RequestStub(), heartbeat_s=30.0
-        )
+        stream = _event_stream(uuid.UUID(run_id), 0, request=_RequestStub(), heartbeat_s=30.0)
         chunks = []
         # A finished run replays and closes; a 30s heartbeat means a hang would show up
         # as a timeout rather than a slow pass.
@@ -489,7 +483,7 @@ async def test_export_rejects_an_unknown_format(stack: Stack):
         run_id = (await start_run(client, workflow["id"])).json()["run"]["id"]
         await wait_for_terminal(client, run_id)
 
-        response = await client.get(f"/api/runs/{run_id}/export?format=pdf")
+        response = await client.get(f"/api/runs/{run_id}/export?format=csv")
 
     assert response.status_code == 422
 
@@ -519,9 +513,7 @@ async def test_history_lists_runs_with_attribution_and_paginates(stack: Stack):
         assert body["next_cursor"]
 
         # `params` so httpx encodes the cursor; a cursor must not depend on that.
-        rest = await client.get(
-            "/api/runs", params={"limit": 1, "cursor": body["next_cursor"]}
-        )
+        rest = await client.get("/api/runs", params={"limit": 1, "cursor": body["next_cursor"]})
         assert [item["id"] for item in rest.json()["items"]] == [first_run]
 
 

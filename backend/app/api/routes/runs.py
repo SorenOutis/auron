@@ -49,6 +49,7 @@ from app.schemas.workflow import (
     StepOut,
 )
 from app.services import export as export_service
+from app.services import export_document, export_sheet
 from app.services import workflows as service
 from app.workflows.events import (
     format_sse,
@@ -83,9 +84,7 @@ async def list_runs(
     limit: int = Query(default=20, ge=1, le=100),
     cursor: str | None = Query(default=None),
 ) -> RunHistoryOut:
-    rows, next_cursor = await service.list_runs(
-        session, user.id, limit=limit, cursor=cursor
-    )
+    rows, next_cursor = await service.list_runs(session, user.id, limit=limit, cursor=cursor)
     return RunHistoryOut(
         items=[
             RunHistoryItem(
@@ -230,9 +229,7 @@ async def _current_status(run_id: uuid.UUID) -> str | None:
     exists to catch.
     """
     async with get_sessionmaker()() as session:
-        result = await session.execute(
-            select(WorkflowRun.status).where(WorkflowRun.id == run_id)
-        )
+        result = await session.execute(select(WorkflowRun.status).where(WorkflowRun.id == run_id))
         return result.scalar_one_or_none()
 
 
@@ -278,9 +275,7 @@ async def _event_stream(
                 return
 
             try:
-                payload = await asyncio.wait_for(
-                    subscriber.queue.get(), timeout=heartbeat_s
-                )
+                payload = await asyncio.wait_for(subscriber.queue.get(), timeout=heartbeat_s)
             except TimeoutError:
                 # Comment frame: keeps proxies from closing an idle connection, and is
                 # ignored by EventSource.
@@ -320,9 +315,7 @@ async def stream_run_events(
     await service.get_run(session, user.id, run_id)
     cursor = _parse_cursor(last_event_id, after)
     return StreamingResponse(
-        _event_stream(
-            run_id, cursor, request=request, heartbeat_s=settings.sse_heartbeat_seconds
-        ),
+        _event_stream(run_id, cursor, request=request, heartbeat_s=settings.sse_heartbeat_seconds),
         media_type="text/event-stream",
         headers=_SSE_HEADERS,
     )
@@ -422,14 +415,60 @@ def _run_payload(
     }
 
 
+#: The registered type for each Office format. Guessing here is how a download arrives
+#: as .docx and opens in a text editor.
+_MEDIA_TYPES = {
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "pdf": "application/pdf",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+}
+
+
+def _document(
+    format: str, *, workflow: dict, run: dict, steps: list[dict], sources: list[dict]
+) -> bytes:
+    """Render one of the binary formats from the payload every format shares."""
+    findings = run["findings"]
+    reviews = run["reviews"]
+    approvals = run["approvals"]
+    if format == "xlsx":
+        return export_sheet.render_xlsx(
+            workflow=workflow,
+            run=run,
+            steps=steps,
+            sources=sources,
+            findings=findings,
+            reviews=reviews,
+            approvals=approvals,
+        )
+    outline = export_document.build_outline(
+        workflow=workflow,
+        run=run,
+        steps=steps,
+        sources=sources,
+        findings=findings,
+        reviews=reviews,
+        approvals=approvals,
+    )
+    title = str(workflow.get("title") or "run")
+    if format == "docx":
+        return export_document.render_docx(outline, title=title)
+    return export_document.render_pdf(outline, title=title)
+
+
 @router.get("/runs/{run_id}/export")
 async def export_run(
     run_id: uuid.UUID,
     user: CurrentUser,
     session: DbSession,
-    format: str = Query(default="md", pattern="^(md|json)$"),
+    format: str = Query(default="md", pattern="^(md|json|docx|pdf|xlsx)$"),
 ) -> Response:
-    """The finished run as Markdown or as the full JSON record (plan 9.4)."""
+    """The finished run as a document, a spreadsheet, or the full JSON record (plan 9.4).
+
+    Markdown and JSON are the canonical forms; Word, PDF and Excel are presentations of the
+    same material for readers who will not open a `.md` file. All of them are built from the
+    same payload, so a format cannot quietly omit a section the others print.
+    """
     run, workflow, steps, sources, reviews, approvals = await service.load_run_bundle(
         session, user.id, run_id
     )
@@ -479,9 +518,7 @@ async def export_run(
         for source in sources
     ]
 
-    filename = export_service.export_filename(
-        workflow.title, run.run_number, extension=format
-    )
+    filename = export_service.export_filename(workflow.title, run.run_number, extension=format)
     disposition = f'attachment; filename="{filename}"'
 
     if format == "json":
@@ -497,6 +534,19 @@ async def export_run(
             approvals=run_payload["approvals"],
         )
         return JSONResponse(body, headers={"Content-Disposition": disposition})
+
+    if format in ("docx", "pdf", "xlsx"):
+        return Response(
+            _document(
+                format,
+                workflow=workflow_payload,
+                run=run_payload,
+                steps=step_payloads,
+                sources=source_payloads,
+            ),
+            media_type=_MEDIA_TYPES[format],
+            headers={"Content-Disposition": disposition},
+        )
 
     markdown = export_service.render_markdown(
         workflow=workflow_payload,

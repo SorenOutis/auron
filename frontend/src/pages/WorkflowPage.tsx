@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { AgentActivity } from '../components/AgentActivity'
+import { ExportLinks } from '../components/ExportLinks'
 import { Markdown } from '../components/Markdown'
 import { RunProgress } from '../components/RunProgress'
 import { describeError } from '../features/auth/AuthContext'
@@ -813,23 +814,9 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
               <h2 id="export-heading" className="label-micro">
                 Export
               </h2>
-              <p className="mt-2 flex flex-wrap items-center gap-4 text-[12px] text-ink-400">
-                <a
-                  href={api.exportUrl(run.id, 'md')}
-                  className="underline decoration-ink-600 underline-offset-4 hover:text-bone"
-                >
-                  Markdown
-                </a>
-                <span className="text-ink-700" aria-hidden="true">
-                  /
-                </span>
-                <a
-                  href={api.exportUrl(run.id, 'json')}
-                  className="underline decoration-ink-600 underline-offset-4 hover:text-bone"
-                >
-                  JSON · full record
-                </a>
-              </p>
+              <div className="mt-3">
+                <ExportLinks runId={run.id} />
+              </div>
             </section>
           )}
         </>
