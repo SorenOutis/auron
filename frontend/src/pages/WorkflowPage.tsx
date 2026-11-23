@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
+import { AgentActivity } from '../components/AgentActivity'
 import { Markdown } from '../components/Markdown'
+import { RunProgress } from '../components/RunProgress'
 import { describeError } from '../features/auth/AuthContext'
 import { api } from '../lib/api'
 import type {
@@ -12,6 +14,7 @@ import type {
   WorkflowStep,
 } from '../lib/api'
 import { isTerminalEvent, subscribeToRun } from '../lib/events'
+import { buildTimeline } from '../lib/timeline'
 
 const ACTIVE: RunStatus[] = [
   'queued',
@@ -373,6 +376,13 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
     return Array.isArray(steps) ? steps.filter((item): item is string => typeof item === 'string') : []
   }, [events])
 
+  // The same events, grouped into what a person watches: a node, and the evidence it
+  // produced. Rebuilt only when the stream moves, not on every clock tick.
+  const timeline = useMemo(
+    () => buildTimeline(events, { planned, sources: run?.sources ?? [] }),
+    [events, planned, run?.sources],
+  )
+
   if (workflow === null) {
     return (
       <div className="text-[13px] text-ink-500">
@@ -390,7 +400,6 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
   const outputLabel = run !== null ? outputLabelFor(run) : 'Deliverable'
   const active = run !== null && isActive(run.status)
   const cancelRequested = run?.cancel_requested_at != null
-  const finishedSteps = run?.steps.filter((step) => step.status === 'completed').length ?? 0
   // Deduplicated, order preserved: a revision round repeats the same warning, and the
   // list is meant to be read, not counted.
   const warnings = run
@@ -460,6 +469,16 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
             <span className="text-ochre">cancellation requested</span>
           )}
         </div>
+
+        {run !== null && (
+          <RunProgress
+            planned={planned}
+            steps={run.steps}
+            status={run.status}
+            startedAt={run.started_at}
+            completedAt={run.completed_at}
+          />
+        )}
 
         {error !== null && (
           <p
@@ -569,65 +588,21 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
         </p>
       ) : (
         <>
-          {planned.length > 0 && (
-            <section aria-labelledby="progress-heading">
-              <h2 id="progress-heading" className="label-micro">
-                {active ? 'Progress' : 'Plan'}
-              </h2>
-              <p className="mt-2 text-[12px] text-ink-400">
-                <span className="font-mono text-bone">
-                  {finishedSteps} of {planned.length}
-                </span>{' '}
-                planned steps finished
-                {planned.length !== run.steps.length && (
-                  <span className="text-ink-600">
-                    {' '}
-                    · the plan covers {planned.length}, the run recorded {run.steps.length}
-                  </span>
-                )}
-              </p>
-              <ul className="mt-2 flex flex-wrap gap-x-5 gap-y-1 font-mono text-[11px]">
-                {planned.map((node) => {
-                  const done = run.steps.some(
-                    (step) =>
-                      step.step_key.split('.')[0] === node && step.status === 'completed',
-                  )
-                  const failed = run.steps.some(
-                    (step) => step.step_key.split('.')[0] === node && step.status === 'failed',
-                  )
-                  return (
-                    <li
-                      key={node}
-                      className={`flex items-center gap-2 ${failed ? 'text-rust' : done ? 'text-moss' : 'text-ink-500'}`}
-                    >
-                      <span
-                        className={`glyph ${failed ? 'glyph-bad' : done ? 'glyph-ok' : 'glyph-idle'}`}
-                        aria-hidden="true"
-                      />
-                      {node}
-                    </li>
-                  )
-                })}
-              </ul>
-            </section>
-          )}
+          <AgentActivity items={timeline} live={active} />
 
           {events.length > 0 && (
-            <section aria-labelledby="activity-heading">
-              <div className="flex items-baseline justify-between">
-                <h2 id="activity-heading" className="label-micro">
-                  {active ? 'Activity' : 'Recorded activity'}
-                </h2>
-                <span className="font-mono text-[10px] text-ink-600">
-                  {events.length} event{events.length === 1 ? '' : 's'}
-                </span>
-              </div>
+            <details className="border-t border-ink-800 pt-3">
+              <summary className="cursor-pointer font-mono text-[10px] uppercase tracking-[0.16em] text-ink-600 hover:text-ink-400">
+                Event log · {events.length}
+              </summary>
+              {/* The record underneath the narrative. The timeline can be read; this can be
+                  matched against a bug report. */}
               <ol className="mt-2 border-t border-ink-800">
                 {events.map((event) => (
                   <EventLine key={event.id} event={event} />
                 ))}
               </ol>
-            </section>
+            </details>
           )}
 
           <section aria-labelledby="steps-heading">
@@ -684,36 +659,6 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
                   </li>
                 ))}
               </ul>
-            </section>
-          )}
-
-          {run.sources.length > 0 && (
-            <section aria-labelledby="sources-heading">
-              <h2 id="sources-heading" className="label-micro">
-                Sources · {run.sources.length} retrieved
-              </h2>
-              <ol className="mt-2 divide-y divide-ink-800 border-t border-ink-800">
-                {run.sources.map((source) => (
-                  <li key={source.source_id} className="flex gap-4 py-2.5">
-                    <span className="w-8 shrink-0 font-mono text-[11px] text-ember">
-                      {source.source_id}
-                    </span>
-                    <div className="min-w-0">
-                      <a
-                        href={source.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="text-[13px] text-ink-300 underline-offset-4 hover:text-bone hover:underline"
-                      >
-                        {source.title}
-                      </a>
-                      <p className="mt-0.5 truncate font-mono text-[10px] text-ink-600">
-                        {source.url}
-                      </p>
-                    </div>
-                  </li>
-                ))}
-              </ol>
             </section>
           )}
 

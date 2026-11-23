@@ -38,7 +38,7 @@ deployable release with documentation.
 | Workflow create/run/read API + workflow page | Done |
 | Event log (`agent_events`) + in-process bus | Done |
 | SSE stream with `Last-Event-ID` replay | Done, 13 end-to-end tests |
-| Live monitor: activity log, progress against the plan | Done |
+| Live monitor: activity timeline, progress against the plan | Done |
 | Markdown and JSON export | Done |
 | Run history across workflows | Done |
 | Analyst: themes, contradictions, gaps | Done |
@@ -56,8 +56,8 @@ deployable release with documentation.
 | Production Compose file, Dockerfiles, nginx config | Done — see the caveat below |
 | Architecture, API, configuration, deployment, evaluation docs | Done |
 
-**Backend:** 290 offline tests + 89 live-database integration tests pass.
-**Frontend:** 54 component tests pass, TypeScript build clean.
+**Backend:** 300 offline tests + 97 live-database integration tests pass.
+**Frontend:** 68 component tests pass, TypeScript build clean.
 Neither suite touches the network.
 
 ### What a run does today
