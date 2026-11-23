@@ -134,4 +134,54 @@ body {
   .tag {
     @apply inline-flex items-center border border-ink-700 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.12em] text-ink-400;
   }
+
+  /* The rail of the activity timeline. A hairline the markers sit on, so a long run
+     reads as one continuous narrative rather than a stack of cards. */
+  .rail {
+    @apply relative ml-[7px] border-l border-ink-800 pl-5;
+  }
+
+  /* Nested evidence inside a timeline item: search queries, retrieved sources, findings.
+     One frame, no fill, because it sits on the rail and not beside it. */
+  .evidence {
+    @apply border border-ink-800 border-l-ink-700;
+  }
+}
+
+/* A determinate bar moves once when the count changes; an indeterminate one has to keep
+   moving, or "planning" looks frozen. Both are width/position only: no gradients. */
+@keyframes auron-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(340%);
+  }
+}
+
+.bar-sweep {
+  animation: auron-sweep 1.5s ease-in-out infinite;
+}
+
+/* The one live marker on a running timeline item. The accent is spent here, so the
+   progress bar and everything else stays monochrome. */
+@keyframes auron-breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.3;
+  }
+}
+
+.marker-live {
+  animation: auron-breathe 1.3s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bar-sweep,
+  .marker-live {
+    animation: none;
+  }
 }

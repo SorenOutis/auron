@@ -15,10 +15,13 @@ import type { RunEvent } from '../lib/api'
  */
 
 /** Mirrors `EventType` in `app/workflows/states.py`. A missing entry means a listener
- *  that never fires, which looks like "the run is silent" rather than a bug. */
+ *  that never fires, which looks like "the run is silent" rather than a bug.
+ *  `backend/tests/test_event_types.py` fails if the two lists drift apart, because this
+ *  one is a copy and copies rot. */
 export const RUN_EVENT_TYPES = [
   'run.started',
   'run.completed',
+  'run.completed_with_findings',
   'run.failed',
   'run.cancelled',
   'run.cancel_requested',
@@ -30,9 +33,22 @@ export const RUN_EVENT_TYPES = [
   'tool.called',
   'provider.switched',
   'budget.exceeded',
+  'findings.recorded',
+  'review.completed',
+  'revision.requested',
+  'approval.requested',
+  'approval.decided',
 ] as const
 
-export const TERMINAL_EVENTS = new Set(['run.completed', 'run.failed', 'run.cancelled'])
+/** Events after which the server closes the stream. `completed_with_findings` is one of
+ *  them: a run that finished with unresolved findings has finished, and leaving it out
+ *  left the page saying "live" forever after the most common honest outcome. */
+export const TERMINAL_EVENTS = new Set([
+  'run.completed',
+  'run.completed_with_findings',
+  'run.failed',
+  'run.cancelled',
+])
 
 export interface RunStreamHandlers {
   onEvent: (event: RunEvent) => void

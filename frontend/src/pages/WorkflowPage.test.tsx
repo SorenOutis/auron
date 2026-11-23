@@ -169,9 +169,12 @@ describe('WorkflowPage', () => {
   it('lists the retrieved sources with their labels', async () => {
     render(<WorkflowPage workflowId="w1" />)
 
-    expect(await screen.findByText('Sources · 1 retrieved')).toBeTruthy()
+    // The list lives inside the research node of the activity timeline, where a reader
+    // watching the run would look for it, rather than in a section of its own.
+    expect(await screen.findByText(/sources · 1 retrieved/i)).toBeTruthy()
     expect(screen.getByText('S1')).toBeTruthy()
     expect(screen.getByText('Riverdale water quality report 2025')).toBeTruthy()
+    expect(screen.getByText('example.org')).toBeTruthy()
   })
 
   it('renders the deliverable with its citation markers', async () => {
@@ -293,7 +296,9 @@ describe('WorkflowPage', () => {
     render(<WorkflowPage workflowId="w1" />)
 
     expect(await screen.findByText('Recorded activity')).toBeTruthy()
-    expect(screen.getByText('step.completed')).toBeTruthy()
+    // The log arrives with its own fetch, so it is awaited: the timeline above it can
+    // render from the run's sources before a single event has been read back.
+    expect(await screen.findByText('step.completed')).toBeTruthy()
     expect(screen.getByText('researcher finished')).toBeTruthy()
     // The tool/model detail is the reason the log exists, not just the event name.
     expect(screen.getByText(/gpt-4o-mini · 4 sources/)).toBeTruthy()
@@ -346,6 +351,30 @@ describe('WorkflowPage', () => {
     await waitFor(() => expect(mockedApi.getWorkflow).toHaveBeenCalledTimes(2))
   })
 
+  it('refetches when a run finishes with findings, not only on a clean finish', async () => {
+    // `completed_with_findings` is the most common honest outcome. It used to be missing
+    // from the terminal list, so the most likely ending left the page claiming "live".
+    mockedApi.getRun.mockResolvedValue({ ...RUN, status: 'writing' })
+    let handlers: RunStreamHandlers | undefined
+    mockedSubscribe.mockImplementation((_runId, passed) => {
+      handlers = passed
+      return () => {}
+    })
+
+    render(<WorkflowPage workflowId="w1" />)
+    await waitFor(() => expect(mockedSubscribe).toHaveBeenCalled())
+
+    handlers?.onEvent({
+      ...EVENT,
+      id: 101,
+      type: 'run.completed_with_findings',
+      message: 'run completed with findings',
+      data: { status: 'completed_with_findings' },
+    })
+
+    await waitFor(() => expect(mockedApi.getRun).toHaveBeenCalledTimes(2))
+  })
+
   it('shows progress against the planned steps, not an invented percentage', async () => {
     mockedApi.getRunEvents.mockResolvedValue([
       {
@@ -362,7 +391,11 @@ describe('WorkflowPage', () => {
     // Three planned, two recorded and completed: the denominator comes from the plan,
     // so a masked or added branch changes the number rather than the percentage.
     expect(await screen.findByText('2 of 3')).toBeTruthy()
-    expect(screen.getByText('planned steps finished')).toBeTruthy()
+
+    const bar = screen.getByRole('progressbar', { name: 'Run progress' })
+    expect(bar.getAttribute('aria-valuenow')).toBe('2')
+    expect(bar.getAttribute('aria-valuemax')).toBe('3')
+    expect(bar.getAttribute('aria-valuetext')).toBe('2 of 3 planned steps finished')
   })
 
   it('offers both export formats for a finished run', async () => {

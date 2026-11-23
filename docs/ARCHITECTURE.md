@@ -123,6 +123,24 @@ the run instead of spending the backup's quota to hide a 401 or repeat a malform
 | `provider_configs` | endpoints, encrypted API keys | any edit invalidates the stored test verdict |
 | `workflows` | the task: objective, instructions, plan overrides | |
 
+### Watching a run
+
+The activity view is built from the event stream, grouped by the node that produced each
+event: planned chips, the search query and its result count, the sources it retrieved with
+their citation labels, the findings the fact check raised, the reviewer's verdict, and the
+decision a person took. Steps that have not started yet are shown as pending, because a
+plan you cannot see is indistinguishable from a system thinking about something else, and
+progress is counted against the plan rather than against step rows — a revision round runs
+the same node twice, so counting rows would report "6 of 5".
+
+Before the planner answers there is no honest denominator, so the bar is indeterminate
+rather than sitting at 0%.
+
+`src/lib/events.ts` holds a copy of `EventType` for the `EventSource` listeners, and a copy
+rots: `tests/test_event_types.py` compares it against the Python enum in both directions.
+It exists because `run.completed_with_findings` was missing, which meant the most common
+honest outcome left the page claiming to be live.
+
 The objective is resolved at creation, not at plan time: if none is supplied, the title and
 instructions are composed into one and *that* is stored. Nothing downstream has to know
 there are two ways to author a task, and the record cannot disagree with the prompt.
