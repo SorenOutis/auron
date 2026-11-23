@@ -398,14 +398,20 @@ describe('WorkflowPage', () => {
     expect(bar.getAttribute('aria-valuetext')).toBe('2 of 3 planned steps finished')
   })
 
-  it('offers both export formats for a finished run', async () => {
+  it('offers every export format for a finished run', async () => {
     render(<WorkflowPage workflowId="w1" />)
 
-    const markdown = await screen.findByRole('link', { name: 'Markdown' })
-    const json = screen.getByRole('link', { name: /JSON/ })
-
-    expect(markdown.getAttribute('href')).toBe('/api/runs/r1/export?format=md')
-    expect(json.getAttribute('href')).toBe('/api/runs/r1/export?format=json')
+    const expected: [string, string][] = [
+      ['Word', 'docx'],
+      ['PDF', 'pdf'],
+      ['Markdown', 'md'],
+      ['Excel', 'xlsx'],
+      ['JSON', 'json'],
+    ]
+    for (const [name, format] of expected) {
+      const link = await screen.findByRole('link', { name: new RegExp(`^${name}`) })
+      expect(link.getAttribute('href')).toBe(`/api/runs/r1/export?format=${format}`)
+    }
   })
 
   it('opens an earlier run from the history', async () => {

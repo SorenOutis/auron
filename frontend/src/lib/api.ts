@@ -433,7 +433,7 @@ export const api = {
    * Export URLs are plain links, not fetches: the browser already holds the session
    * cookie, so a download needs no JavaScript and no blob juggling.
    */
-  exportUrl: (id: string, format: 'md' | 'json') =>
+  exportUrl: (id: string, format: 'md' | 'json' | 'docx' | 'pdf' | 'xlsx') =>
     `/api/runs/${id}/export?format=${format}`,
 
   /** Record a human decision at the gate. A revision re-enters the graph server-side. */

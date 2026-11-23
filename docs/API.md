@@ -125,7 +125,34 @@ the budget twice. Reusing a key returns the existing run with `created: false`.
 | `GET` | `/api/runs/{id}/events` | SSE stream |
 | `POST` | `/api/runs/{id}/cancel` | 202; cancellation is cooperative |
 | `POST` | `/api/runs/{id}/approval` | 202; `{decision, note}` |
-| `GET` | `/api/runs/{id}/export?format=md\|json` | a document, not a JSON view |
+| `GET` | `/api/runs/{id}/export?format=md\|json\|docx\|pdf\|xlsx` | a document, not a JSON view |
+
+### Export formats
+
+| Format | Type | What the reader gets |
+|---|---|---|
+| `md` | `text/markdown` | the canonical document |
+| `json` | `application/json` | the full record, events included |
+| `docx` | `…wordprocessingml.document` | the document as Word: real headings, tables, a footer |
+| `pdf` | `application/pdf` | the same document, A4, page-numbered, links live |
+| `xlsx` | `…spreadsheetml.sheet` | the run as data: one sheet per table |
+
+All five are built from the same payload, so no format can quietly omit a section another
+one prints. Word and PDF share a single outline — a list of blocks rendered twice — for the
+same reason.
+
+Two constraints worth knowing:
+
+- **The PDF uses the fourteen standard fonts**, so no font file ships with the app and the
+  file opens anywhere. Those fonts cover Latin-1 only: `→` and `✓` are transliterated,
+  and a character with no obvious equivalent renders as `?` rather than failing the export
+  in the middle of a download. Run ids, model names and URLs are all ASCII, so this only
+  bites on prose a model decorated.
+- **Excel keeps values as values** — tokens are numbers you can sum, timestamps are ISO-8601
+  (`2025-11-23T12:14:58Z`), the header row is frozen and filterable, and the draft is one row
+  per block rather than a single 5,000-character cell.
+
+An unknown format is a `422`; another account's run is a `404`, like every other route.
 
 `GET /api/runs/{id}` returns `final_output`, the deliverable markdown (or the draft, when the
 run is parked — check `awaiting_approval` and `status` before calling it finished), plus
