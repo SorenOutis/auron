@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError, api } from './lib/api'
@@ -17,6 +17,7 @@ vi.mock('./lib/api', async () => {
       listWorkflows: vi.fn(),
       listProviders: vi.fn(),
       listRuns: vi.fn(),
+      createWorkflow: vi.fn(),
     },
   }
 })
@@ -150,5 +151,34 @@ describe('DashboardPage', () => {
     // A fallback that is not labelled is a fallback nobody notices.
     expect(screen.getByText('fallback')).toBeTruthy()
     expect(screen.getByText('1300')).toBeTruthy()
+  })
+})
+
+describe('New workflow form', () => {
+  it('does not require an objective, and sends none when it is left blank', async () => {
+    mockedApi.me.mockResolvedValue(USER)
+    mockedApi.health.mockResolvedValue(HEALTHY)
+    // Never resolves: this test is about what the form sends, not where it navigates.
+    mockedApi.createWorkflow.mockReturnValue(new Promise(() => {}))
+
+    render(<App />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /new workflow/i }))
+
+    const objective = screen.getByLabelText(/objective/i) as HTMLTextAreaElement
+    expect(objective.required).toBe(false)
+
+    fireEvent.change(screen.getByLabelText('Title'), {
+      target: { value: 'Computer programming Java' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Create workflow' }))
+
+    await waitFor(() => expect(mockedApi.createWorkflow).toHaveBeenCalledTimes(1))
+    // No `objective` key at all: the server composes it from the title, and an empty
+    // string would be refused rather than quietly replaced.
+    expect(mockedApi.createWorkflow.mock.calls[0][0]).toEqual({
+      title: 'Computer programming Java',
+      instructions: null,
+    })
   })
 })

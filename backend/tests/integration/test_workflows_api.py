@@ -145,10 +145,14 @@ async def test_replayed_idempotency_key_returns_the_existing_run(stack: Stack):
 
     async with stack.maker() as session:
         runs = (
-            await session.execute(
-                select(WorkflowRun).where(WorkflowRun.workflow_id == uuid.UUID(workflow["id"]))
+            (
+                await session.execute(
+                    select(WorkflowRun).where(WorkflowRun.workflow_id == uuid.UUID(workflow["id"]))
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
     assert len(runs) == 1, "a replayed key must not create a second run"
 
 
@@ -474,10 +478,14 @@ async def test_steps_are_written_once_per_key(stack: Stack):
 
     async with stack.maker() as session:
         steps = (
-            await session.execute(
-                select(WorkflowStep).where(WorkflowStep.run_id == uuid.UUID(run_id))
+            (
+                await session.execute(
+                    select(WorkflowStep).where(WorkflowStep.run_id == uuid.UUID(run_id))
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
 
     # Six nodes, one row each: the unique (run_id, step_key) constraint proves a
     # retried or revisited node never inserts a second row.
@@ -490,3 +498,55 @@ async def test_steps_are_written_once_per_key(stack: Stack):
         "fact_check.r0",
         "review.r0",
     }
+
+
+# --- the objective is optional --------------------------------------------
+
+
+async def test_a_workflow_without_an_objective_takes_its_title_as_the_objective(stack: Stack):
+    async with stack.client() as client:
+        response = await client.post("/api/workflows", json={"title": "Computer programming Java"})
+
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["objective"] == "Computer programming Java"
+
+    # The stored value is what the planner will be handed, so the record and the prompt
+    # cannot drift apart: there is no second, invisible objective.
+    async with stack.maker() as session:
+        stored = await session.get(Workflow, uuid.UUID(body["id"]))
+    assert stored is not None
+    assert stored.objective == "Computer programming Java"
+
+
+async def test_instructions_join_the_title_when_the_objective_is_blank(stack: Stack):
+    async with stack.client() as client:
+        response = await client.post(
+            "/api/workflows",
+            json={
+                "title": "Computer programming Java.",
+                "objective": "   ",
+                "instructions": "A syllabus for beginners, 600 words.",
+            },
+        )
+
+    assert response.status_code == 201, response.text
+    # One sentence, not a title glued to a fragment with two full stops.
+    assert response.json()["objective"] == (
+        "Computer programming Java. A syllabus for beginners, 600 words."
+    )
+
+
+async def test_a_short_objective_is_refused_rather_than_silently_expanded(stack: Stack):
+    async with stack.client() as client:
+        response = await client.post("/api/workflows", json={"title": "Java", "objective": "Java"})
+
+    assert response.status_code == 422, response.text
+    assert "at least 10 characters" in response.text
+
+
+async def test_a_blank_title_is_refused(stack: Stack):
+    async with stack.client() as client:
+        response = await client.post("/api/workflows", json={"title": "   "})
+
+    assert response.status_code == 422, response.text

@@ -122,6 +122,10 @@ the run instead of spending the backup's quota to hide a 401 or repeat a malform
 | `users` | one row per account | single-user deployment; ownership still checked on every query |
 | `provider_configs` | endpoints, encrypted API keys | any edit invalidates the stored test verdict |
 | `workflows` | the task: objective, instructions, plan overrides | |
+
+The objective is resolved at creation, not at plan time: if none is supplied, the title and
+instructions are composed into one and *that* is stored. Nothing downstream has to know
+there are two ways to author a task, and the record cannot disagree with the prompt.
 | `workflow_runs` | status, budgets, plan, tokens, findings, warnings, checkpoint | the record |
 | `workflow_steps` | one row per node execution | ordered by the engine-assigned `sequence` |
 | `workflow_sources` | retrieved sources, `S1..Sn` | citation labels are assigned here, not by a model |
