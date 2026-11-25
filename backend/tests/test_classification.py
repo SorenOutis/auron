@@ -30,6 +30,14 @@ from app.providers.fake import FakeProvider
         (400, '{"error": {"code": "insufficient_quota"}}', ErrorClass.QUOTA),
         (400, '{"error": {"code": "content_filter"}}', ErrorClass.CONTENT_FILTER),
         (418, "teapot", ErrorClass.UNKNOWN),
+        # A gateway that cannot fit the prompt often reports it as a 502; the body, not
+        # the status, says what actually happened.
+        (
+            502,
+            '{"error": {"message": "[502]: Prompt too long (max 6000 characters)."}}',
+            ErrorClass.PROMPT_TOO_LONG,
+        ),
+        (400, '{"error": {"code": "context_length_exceeded"}}', ErrorClass.PROMPT_TOO_LONG),
     ],
 )
 def test_http_status_classification(status: int, body: str, expected: ErrorClass):
@@ -73,6 +81,9 @@ def test_transport_errors_are_connection_class(exc: Exception):
         (ErrorClass.RATE_LIMIT, "retryable", True),
         (ErrorClass.QUOTA, "retryable", True),
         (ErrorClass.QUOTA, "connection_only", False),
+        (ErrorClass.PROMPT_TOO_LONG, "connection_only", True),
+        (ErrorClass.PROMPT_TOO_LONG, "retryable", True),
+        (ErrorClass.PROMPT_TOO_LONG, "disabled", False),
     ],
 )
 def test_fallback_policy_matrix(error_class: ErrorClass, policy: str, allowed: bool):
@@ -89,10 +100,47 @@ def test_fallback_policy_matrix(error_class: ErrorClass, policy: str, allowed: b
         (ErrorClass.AUTH, False),
         (ErrorClass.INVALID_CONFIG, False),
         (ErrorClass.SCHEMA_VALIDATION, False),
+        # Retrying cannot shorten the prompt, so this class is never retried.
+        (ErrorClass.PROMPT_TOO_LONG, False),
     ],
 )
 def test_retryability(error_class: ErrorClass, retryable: bool):
     assert ProviderError(error_class, "test").retryable is retryable
+
+
+def test_a_prompt_limit_failure_carries_the_upstream_explanation():
+    """The run record must say why, not just that a 502 happened."""
+
+    error = classify_http_error(
+        502, '{"error": {"message": "[502]: Prompt too long (max 6000 characters)."}}'
+    )
+
+    text = str(error)
+    assert text.startswith("prompt_too_long: ")
+    assert "the provider rejected the prompt as too long" in text
+    assert "Prompt too long (max 6000 characters)" in text
+    assert "\n" not in text
+
+
+def test_the_surfaced_upstream_body_is_redacted():
+    error = classify_http_error(502, "upstream said: bearer sk-abcdefghijklmnopqrstuvwxyz")
+
+    assert "sk-abcdefghijklmnopqrstuvwxyz" not in str(error)
+    assert "***REDACTED***" in str(error)
+
+
+def test_the_surfaced_upstream_body_is_capped():
+    error = classify_http_error(502, "unavailable " * 500)
+
+    assert len(str(error)) <= 520
+
+
+def test_every_error_class_maps_to_a_run_error_code():
+    from app.core.errors import ErrorCode
+    from app.workflows.engine import _PROVIDER_ERROR_CODES
+
+    assert set(ErrorClass) == set(_PROVIDER_ERROR_CODES)
+    assert all(isinstance(code, ErrorCode) for code in _PROVIDER_ERROR_CODES.values())
 
 
 async def test_structured_output_probe_passes_on_valid_json():

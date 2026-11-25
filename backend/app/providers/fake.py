@@ -39,6 +39,7 @@ class FakeProvider:
         responses: list[str] | None = None,
         fail_with: ErrorClass | None = None,
         fail_times: int = 0,
+        fail_detail: str | None = None,
         latency_ms: int = 1,
     ) -> None:
         self.config_id = config_id
@@ -48,6 +49,7 @@ class FakeProvider:
         self.responses: list[str] = list(responses or [])
         self.fail_with = fail_with
         self.fail_times = fail_times
+        self.fail_detail = fail_detail
         self.latency_ms = latency_ms
         self.calls: list[dict[str, Any]] = []
 
@@ -85,6 +87,7 @@ class FakeProvider:
                 self.fail_with or ErrorClass.CONNECTION,
                 "injected provider failure",
                 provider_type=self.provider_type,
+                detail=self.fail_detail,
             )
 
         text = self.responses.pop(0) if self.responses else self._default_text(schema)

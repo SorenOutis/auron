@@ -147,6 +147,41 @@ async def test_rate_limit_falls_back_only_under_retryable_policy():
     assert switch.reason is ErrorClass.RATE_LIMIT
 
 
+async def test_prompt_too_long_is_not_retried_but_switches_provider():
+    """A prompt that did not fit will not fit on the second attempt either."""
+
+    primary = FakeProvider(
+        fail_with=ErrorClass.PROMPT_TOO_LONG,
+        fail_times=10,
+        fail_detail="Prompt too long (max 6000 characters).",
+    )
+    fallback = FakeProvider(responses=["from fallback"])
+
+    response, switch = await build(primary, fallback, max_retries=2).complete(MESSAGES)
+
+    assert response.text == "from fallback"
+    assert len(primary.calls) == 1
+    assert switch is not None
+    assert switch.reason is ErrorClass.PROMPT_TOO_LONG
+
+
+async def test_a_double_prompt_too_long_failure_keeps_the_upstream_sentence():
+    body = "Prompt too long (max 6000 characters)."
+    primary = FakeProvider(
+        fail_with=ErrorClass.PROMPT_TOO_LONG, fail_times=10, fail_detail=body, model_name="p"
+    )
+    fallback = FakeProvider(
+        fail_with=ErrorClass.PROMPT_TOO_LONG, fail_times=10, fail_detail=body, model_name="f"
+    )
+
+    with pytest.raises(ProviderError) as excinfo:
+        await build(primary, fallback, max_retries=0).complete(MESSAGES)
+
+    message = str(excinfo.value)
+    assert "max 6000 characters" in message
+    assert excinfo.value.fallback_attempted is True
+
+
 async def test_failing_fallback_raises_with_both_reasons():
     primary = FakeProvider(fail_with=ErrorClass.CONNECTION, fail_times=10, model_name="p")
     fallback = FakeProvider(
