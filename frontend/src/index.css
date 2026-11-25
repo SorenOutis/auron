@@ -1,48 +1,74 @@
 @import 'tailwindcss';
 
 /*
- * Auron design system.
+ * Auron design system — "quiet instrument".
  *
- * Direction: an engineering instrument, not a chatbot landing page.
+ * The product is a multi-agent workspace, not a terminal and not a marketing site. The
+ * interface borrows Apple's clarity, deference and depth: a translucent sidebar for
+ * history, one calm reading surface, soft materials only on the floating layer, and a
+ * single warm accent that means "live or chosen".
  *
- *  - Warm graphite, not blue-grey. Blue-violet hue is the default "AI product" tell.
- *  - One accent (ember/vermilion), used once per screen for the primary action.
- *  - Status colours are desaturated and always paired with a text label; colour alone
- *    never carries meaning, which also keeps it readable for colour-blind users.
- *  - Square corners, hairline rules and typographic hierarchy instead of drop shadows,
- *    glows, or gradients. Nothing here fades into anything else.
- *  - Technical values are monospaced: endpoint URLs, model names, keys, versions.
+ * The warm graphite and ember identity stays. The broadsheet rules, square corners and
+ * uppercase mono labels are gone: they made a chat window read like a server log. Mono
+ * is now reserved for values that are genuinely technical — ids, model names, timings.
  */
 
 @theme {
-  /* Warm graphite: hue 70 with a trace of chroma reads as paper-grey, not slate. */
-  --color-ink-950: oklch(0.17 0.006 70);
-  --color-ink-900: oklch(0.21 0.007 70);
-  --color-ink-850: oklch(0.245 0.008 70);
-  --color-ink-800: oklch(0.28 0.008 70);
-  --color-ink-700: oklch(0.36 0.009 70);
-  --color-ink-600: oklch(0.47 0.009 70);
-  --color-ink-500: oklch(0.59 0.008 70);
-  --color-ink-400: oklch(0.71 0.007 70);
-  --color-ink-300: oklch(0.82 0.006 75);
-  --color-bone: oklch(0.955 0.004 85);
+  /* Warm graphite, layered from canvas to raised surfaces. */
+  --color-ink-950: #141312;
+  --color-ink-900: #1b1917;
+  --color-ink-850: #211e1b;
+  --color-ink-800: #2a2622;
+  --color-ink-700: #3a3530;
+  --color-ink-600: #8b8278;
+  --color-ink-500: #a49b90;
+  --color-ink-400: #bfb7ac;
+  --color-ink-300: #d8d1c7;
+  --color-ink-200: #ece6dd;
+  --color-bone: #f7f4ef;
 
-  /* Accent: vermilion. One per screen, and only for the primary action. */
-  --color-ember: oklch(0.635 0.155 38);
-  --color-ember-dim: oklch(0.5 0.12 38);
+  /* Accent: ember. Used for selection, the primary action, and a live run. */
+  --color-ember: #e8724c;
+  --color-ember-soft: #f6a184;
+  --color-ember-dim: #a85135;
 
-  /* Semantic: desaturated so they read as text, not as decoration. */
-  --color-moss: oklch(0.68 0.085 152);
-  --color-ochre: oklch(0.78 0.1 82);
-  --color-rust: oklch(0.63 0.13 25);
+  /* Semantic: desaturated enough to read as text, bright enough on graphite. */
+  --color-moss: #8fc9a4;
+  --color-ochre: #e8bd76;
+  --color-rust: #ef9a8a;
+
+  /* Materials and hairlines. */
+  --color-canvas: #141312;
+  --color-panel: #1c1a18;
+  --color-panel-raised: #24211e;
+  --color-sidebar: rgba(30, 28, 25, 0.74);
+  --color-surface: rgba(255, 255, 255, 0.035);
+  --color-surface-hover: rgba(255, 255, 255, 0.06);
+  --color-field: rgba(255, 255, 255, 0.045);
+  --color-field-hover: rgba(255, 255, 255, 0.065);
+  --color-hairline: rgba(247, 244, 239, 0.085);
+  --color-hairline-strong: rgba(247, 244, 239, 0.14);
+  --color-ember-tint: rgba(232, 114, 76, 0.13);
 
   --font-sans:
-    ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial,
-    sans-serif;
+    -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', ui-sans-serif,
+    system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   --font-mono:
     ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono',
     monospace;
-  --font-serif: ui-serif, Georgia, 'Iowan Old Style', 'Times New Roman', serif;
+
+  --radius-control: 0.75rem;
+  --radius-card: 1.125rem;
+  --radius-panel: 1.375rem;
+  --radius-composer: 1.625rem;
+
+  --shadow-card:
+    0 1px 0 rgba(255, 255, 255, 0.035) inset, 0 12px 34px rgba(0, 0, 0, 0.18);
+  --shadow-float:
+    0 24px 70px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.2),
+    0 1px 0 rgba(255, 255, 255, 0.055) inset;
+  --shadow-composer:
+    0 20px 55px rgba(0, 0, 0, 0.38), 0 1px 0 rgba(255, 255, 255, 0.065) inset;
 }
 
 html,
@@ -53,7 +79,10 @@ body,
 
 body {
   margin: 0;
-  background-color: var(--color-ink-950);
+  background-color: var(--color-canvas);
+  background-image:
+    radial-gradient(1100px 760px at 76% -18%, rgba(232, 114, 76, 0.07), transparent 62%),
+    radial-gradient(900px 700px at 8% 112%, rgba(140, 156, 171, 0.045), transparent 60%);
   color: var(--color-bone);
   font-family: var(--font-sans);
   font-size: 14px;
@@ -64,55 +93,66 @@ body {
 
 ::selection {
   background-color: var(--color-ember);
-  color: var(--color-ink-950);
+  color: #1a0d08;
 }
 
-:focus-visible {
-  outline: 1px solid var(--color-ember);
-  outline-offset: 2px;
+@layer base {
+  /* Keyboard focus stays visible everywhere, but utilities and fields that draw their own
+     focus treatment can opt out. An unlayered global rule would win over Tailwind's
+     utilities and produce the stray rectangle inside the composer. */
+  :focus-visible {
+    outline: 2px solid var(--color-ember-soft);
+    outline-offset: 2px;
+  }
 }
 
 @layer components {
-  /* Micro-label: the mono uppercase caption used above every value. */
+  /* Small caption. Sentence case and normal tracking: a label, not a terminal readout. */
   .label-micro {
-    @apply font-mono text-[10px] uppercase tracking-[0.16em] text-ink-500;
+    @apply text-[11px] font-medium tracking-[0.01em] text-ink-500;
   }
 
-  /* Underline field. No box, no fill: the rule is the affordance. */
+  /* Filled field with a quiet inner edge. Focus is a soft halo, never a hard box. */
   .field {
-    @apply w-full appearance-none border-b border-ink-700 bg-transparent px-0 py-2 text-sm text-bone outline-none transition-colors placeholder:text-ink-600 hover:border-ink-600 focus:border-ember;
+    @apply w-full appearance-none rounded-control border border-hairline bg-field px-3 py-2.5 text-[14px] text-bone outline-none transition-all duration-200 placeholder:text-ink-600 hover:border-hairline-strong hover:bg-field-hover focus:border-ember/40 focus:bg-field-hover focus:ring-2 focus:ring-ember/15;
   }
 
   .btn {
-    @apply inline-flex cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap border border-ink-700 px-3 py-1.5 text-[13px] text-ink-300 transition-colors hover:border-ink-500 hover:text-bone disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-ink-700 disabled:hover:text-ink-300;
+    @apply inline-flex h-10 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-hairline bg-surface px-4 text-[13px] font-medium text-ink-300 transition-all duration-200 hover:border-hairline-strong hover:bg-surface-hover hover:text-bone active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-hairline disabled:hover:bg-surface disabled:hover:text-ink-300 sm:h-8 sm:px-3.5 sm:text-[12.5px];
   }
 
   .btn-primary {
-    @apply border-ember bg-ember text-ink-950 hover:border-ember hover:bg-ember hover:text-ink-950;
+    @apply border-transparent bg-ember text-[#1c0e09] shadow-[0_1px_0_rgba(255,255,255,0.18)_inset] hover:border-transparent hover:bg-[#f07c55] hover:text-[#1c0e09];
   }
 
-  /* A disabled primary is not an action, so it drops the accent entirely rather than
-     becoming a muddy filled block that still reads as the thing to click. */
   .btn-primary:disabled {
-    @apply border-ink-700 bg-transparent text-ink-500 hover:bg-transparent hover:text-ink-500;
+    @apply border-hairline bg-surface text-ink-500 hover:bg-surface hover:text-ink-500;
   }
 
   .btn-danger {
-    @apply border-ink-700 text-ink-400 hover:border-rust hover:text-rust;
+    @apply border-hairline text-ink-400 hover:border-rust/35 hover:bg-rust/10 hover:text-rust;
   }
 
-  /* Text-only action: used for row-level controls so rows stay quiet. */
+  /* Text-only action. Still a control, so it keeps a comfortable hit area. */
   .btn-quiet {
-    @apply cursor-pointer font-mono text-[11px] uppercase tracking-[0.12em] text-ink-500 underline-offset-4 transition-colors hover:text-bone hover:underline disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:text-ink-500 disabled:hover:no-underline;
+    @apply inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2 py-2 text-[12px] font-medium text-ink-400 transition-colors duration-200 hover:bg-surface-hover hover:text-bone disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-ink-400 sm:py-1;
   }
 
-  .rule {
-    @apply border-t border-ink-800;
+  /* Standard raised card. */
+  .panel {
+    @apply rounded-card border border-hairline bg-surface shadow-card;
   }
 
-  /* Status glyph: a small square, not a pill. Shape carries state with the label. */
+  /* The floating functional layer: sidebar, sticky bars, composer. */
+  .material {
+    background: var(--color-sidebar);
+    backdrop-filter: blur(26px) saturate(150%);
+    -webkit-backdrop-filter: blur(26px) saturate(150%);
+  }
+
+  /* Status dot: a dot, not a square. Always paired with a word in the markup. */
   .glyph {
-    @apply inline-block size-1.5 shrink-0;
+    @apply inline-block size-1.5 shrink-0 rounded-full;
   }
 
   .glyph-ok {
@@ -131,25 +171,48 @@ body {
     @apply bg-ink-600;
   }
 
+  .glyph-live {
+    @apply bg-ember;
+  }
+
   .tag {
-    @apply inline-flex items-center border border-ink-700 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.12em] text-ink-400;
+    @apply inline-flex items-center rounded-full border border-hairline bg-surface px-2 py-0.5 text-[10.5px] font-medium tracking-[0.01em] text-ink-400;
   }
 
-  /* The rail of the activity timeline. A hairline the markers sit on, so a long run
-     reads as one continuous narrative rather than a stack of cards. */
+  /* A record is a set of grouped panels, not a broadsheet of rules. Direct children only:
+     the activity timeline and the tables keep their own internal structure. */
+  .record > header,
+  .record > section {
+    @apply rounded-panel border border-hairline bg-white/[0.022] p-5 shadow-card sm:p-6;
+  }
+
+  /* The activity rail keeps its narrative form, softened to match the new surfaces. */
   .rail {
-    @apply relative ml-[7px] border-l border-ink-800 pl-5;
+    @apply relative ml-[5px] border-l border-hairline pl-5;
   }
 
-  /* Nested evidence inside a timeline item: search queries, retrieved sources, findings.
-     One frame, no fill, because it sits on the rail and not beside it. */
   .evidence {
-    @apply border border-ink-800 border-l-ink-700;
+    @apply rounded-xl border border-hairline bg-black/10;
   }
 }
 
-/* A determinate bar moves once when the count changes; an indeterminate one has to keep
-   moving, or "planning" looks frozen. Both are width/position only: no gradients. */
+/* A run arrives; a turn should feel placed, not painted in at once. */
+@keyframes auron-rise {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.turn-in {
+  animation: auron-rise 320ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+/* Indeterminate progress: width/position only, so it never repaints the layout. */
 @keyframes auron-sweep {
   from {
     transform: translateX(-100%);
@@ -160,28 +223,118 @@ body {
 }
 
 .bar-sweep {
-  animation: auron-sweep 1.5s ease-in-out infinite;
+  animation: auron-sweep 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
-/* The one live marker on a running timeline item. The accent is spent here, so the
-   progress bar and everything else stays monochrome. */
+/* The one live marker: a breathing ember dot. */
 @keyframes auron-breathe {
   0%,
   100% {
     opacity: 1;
+    box-shadow: 0 0 0 0 rgba(232, 114, 76, 0.34);
   }
   50% {
-    opacity: 0.3;
+    opacity: 0.55;
+    box-shadow: 0 0 0 4px rgba(232, 114, 76, 0);
   }
 }
 
 .marker-live {
-  animation: auron-breathe 1.3s ease-in-out infinite;
+  animation: auron-breathe 1.7s ease-in-out infinite;
+}
+
+@keyframes auron-typing {
+  0%,
+  80%,
+  100% {
+    opacity: 0.28;
+    transform: translateY(0);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
+
+.typing-dot {
+  animation: auron-typing 1.1s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .bar-sweep,
-  .marker-live {
+  .marker-live,
+  .typing-dot,
+  .turn-in {
     animation: none;
   }
+}
+
+/* Chat and record surfaces scroll for a long time. A quiet, rounded scrollbar keeps the
+   browser chrome from being the loudest thing on the page. */
+.chat-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(247, 244, 239, 0.13) transparent;
+}
+
+.chat-scroll::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+.chat-scroll::-webkit-scrollbar-thumb {
+  background-color: rgba(247, 244, 239, 0.13);
+  background-clip: content-box;
+  border: 3px solid transparent;
+  border-radius: 999px;
+}
+
+.chat-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* A generated document is shown on paper, not on the app's dark canvas. The markdown
+   renderer is shared, so the paper variant overrides its colour utilities rather than
+   duplicating a second renderer with subtly different rules. */
+.document-paper {
+  color: #3a352f;
+}
+
+.document-paper h1,
+.document-paper h2,
+.document-paper h3 {
+  color: #1d1b18;
+}
+
+.document-paper h1 {
+  font-size: 17px;
+}
+
+.document-paper h2 {
+  font-size: 14px;
+}
+
+.document-paper h3 {
+  font-size: 12.5px;
+}
+
+.document-paper p,
+.document-paper li {
+  color: #3a352f;
+}
+
+.document-paper strong {
+  color: #1d1b18;
+}
+
+.document-paper code {
+  background: #ece6dd;
+  color: #3a352f;
+}
+
+.document-paper li::marker {
+  color: #a39a8d;
+}
+
+.document-paper .text-ember-soft {
+  color: #a8492f;
 }

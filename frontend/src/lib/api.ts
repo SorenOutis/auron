@@ -145,6 +145,13 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   return payload as T
 }
 
+export type ExportFormat = 'md' | 'json' | 'docx' | 'pdf' | 'xlsx' | 'pptx'
+
+export interface ExportFile {
+  blob: Blob
+  filename: string
+}
+
 export type RunStatus =
   | 'draft'
   | 'queued'
@@ -187,6 +194,8 @@ export interface WorkflowRunSummary {
   created_at: string
   started_at: string | null
   completed_at: string | null
+  /** The follow-up typed for this run; null on the first run, whose prompt is the objective. */
+  request_text: string | null
   /** Set when cancellation was requested; the run may still finish normally. */
   cancel_requested_at: string | null
 }
@@ -405,19 +414,23 @@ export const api = {
 
   listProviderModels: (id: string) => request<string[]>(`/api/providers/${id}/models`),
 
-  listWorkflows: () => request<WorkflowList>('/api/workflows'),
+  listWorkflows: (limit = 50) => request<WorkflowList>(`/api/workflows?limit=${limit}`),
 
   createWorkflow: (input: WorkflowCreateInput) =>
     request<Workflow>('/api/workflows', { method: 'POST', body: input }),
 
   getWorkflow: (id: string) => request<WorkflowDetail>(`/api/workflows/${id}`),
 
+  deleteWorkflow: (id: string) =>
+    request<void>(`/api/workflows/${id}`, { method: 'DELETE' }),
+
   // The idempotency key is generated per click, so a double-click returns the first
   // run instead of spending the budget twice (plan 11.1).
-  startRun: (id: string, idempotencyKey: string) =>
+  startRun: (id: string, idempotencyKey: string, message?: string) =>
     request<{ run: WorkflowRunSummary; created: boolean }>(`/api/workflows/${id}/run`, {
       method: 'POST',
       headers: { 'Idempotency-Key': idempotencyKey },
+      body: message === undefined ? undefined : { message },
     }),
 
   getRun: (id: string) => request<RunDetail>(`/api/runs/${id}`),
@@ -433,8 +446,39 @@ export const api = {
    * Export URLs are plain links, not fetches: the browser already holds the session
    * cookie, so a download needs no JavaScript and no blob juggling.
    */
-  exportUrl: (id: string, format: 'md' | 'json' | 'docx' | 'pdf' | 'xlsx') =>
+  exportUrl: (id: string, format: ExportFormat) =>
     `/api/runs/${id}/export?format=${format}`,
+
+  /**
+   * Fetch an export as a file. Used when the chat generates a document artifact, so the
+   * preview can show the real bytes and the download can be a blob with a known name.
+   */
+  fetchExport: async (id: string, format: ExportFormat): Promise<ExportFile> => {
+    let response: Response
+    try {
+      response = await fetch(`/api/runs/${id}/export?format=${format}`, {
+        credentials: 'include',
+      })
+    } catch {
+      throw new ApiError(0, 'network_error', 'Cannot reach the Auron API.')
+    }
+    if (!response.ok) {
+      let message = response.statusText
+      try {
+        const body = (await response.json()) as { message?: string }
+        message = body.message ?? message
+      } catch {
+        // A failed export can return an empty body; the status text is still useful.
+      }
+      throw new ApiError(response.status, 'export_failed', message)
+    }
+    const disposition = response.headers.get('content-disposition') ?? ''
+    const match = /filename="?([^";]+)"?/.exec(disposition)
+    return {
+      blob: await response.blob(),
+      filename: match?.[1] ?? `auron-run.${format}`,
+    }
+  },
 
   /** Record a human decision at the gate. A revision re-enters the graph server-side. */
   decideApproval: (id: string, decision: ApprovalDecision, note: string) =>

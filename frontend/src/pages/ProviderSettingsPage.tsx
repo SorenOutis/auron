@@ -61,7 +61,7 @@ function ProviderRow({
   }
 
   return (
-    <li className="border-t border-ink-800 py-4">
+    <li className="border-t border-hairline px-4 py-4 first:border-t-0 sm:px-5">
       <div className="flex flex-wrap items-start justify-between gap-x-8 gap-y-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -71,10 +71,10 @@ function ProviderRow({
             <EligibilityTag provider={provider} />
           </div>
 
-          <p className="mt-2 font-mono text-[11px] text-ink-500">
+          <p className="mt-2 text-[11px] text-ink-500">
             {provider.provider_type} · {provider.model_name} · {provider.base_url}
           </p>
-          <p className="mt-0.5 font-mono text-[11px] text-ink-600">
+          <p className="mt-0.5 text-[11px] text-ink-600">
             key: {provider.api_key_masked ?? 'none stored'}
           </p>
           {!provider.fallback_eligible &&
@@ -137,20 +137,20 @@ function ProviderRow({
 
       {testState?.id === provider.id && (
         <div
-          className={`mt-3 border-l-2 py-1.5 pl-3 ${
-            testState.result.ok ? 'border-moss' : 'border-ochre'
+          className={`mt-3 rounded-xl border px-3 py-2.5 ${
+            testState.result.ok
+              ? 'border-moss/20 bg-moss/[0.05]'
+              : 'border-ochre/20 bg-ochre/[0.05]'
           }`}
         >
           <p
-            className={`font-mono text-[10px] uppercase tracking-[0.12em] ${
-              testState.result.ok ? 'text-moss' : 'text-ochre'
-            }`}
+            className={`text-[10px] font-semibold ${testState.result.ok ? 'text-moss' : 'text-ochre'}`}
           >
             {testState.result.ok ? 'Connection verified' : 'Test failed'}
           </p>
           <p className="mt-1 text-[12px] text-ink-300">{testState.result.message}</p>
           {testState.result.capabilities !== null && (
-            <p className="mt-1 font-mono text-[11px] text-ink-500">
+            <p className="mt-1.5 text-[11px] text-ink-500">
               structured output:{' '}
               {testState.result.capabilities.structured_output ? 'verified' : 'not verified'} ·
               model listing: {testState.result.capabilities.model_listing ? 'yes' : 'no'}
@@ -222,13 +222,13 @@ export function ProviderSettingsPage() {
   }
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-7">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="font-serif text-[26px] leading-none tracking-tight text-bone">
+          <h1 className="text-[28px] font-semibold leading-none tracking-[-0.03em] text-bone">
             Model providers
           </h1>
-          <p className="mt-2 max-w-xl text-[13px] leading-relaxed text-ink-400">
+          <p className="mt-2.5 max-w-xl text-[13px] leading-[1.65] text-ink-400">
             Auron calls every provider through one interface. A provider may serve as a
             fallback only after its connection test confirms it returns valid JSON for a
             schema — a switch to a model that cannot honour the schema corrupts a run
@@ -245,14 +245,21 @@ export function ProviderSettingsPage() {
       </div>
 
       {error !== null && (
-        <p role="alert" className="border-l-2 border-rust bg-rust/5 py-1.5 pl-3 text-[12px] text-rust">
+        <p
+          role="alert"
+          className="rounded-xl border border-rust/20 bg-rust/[0.07] px-3 py-2 text-[12px] leading-relaxed text-rust"
+        >
           {error}
         </p>
       )}
 
       {formOpen && (
-        <form onSubmit={handleSubmit} className="border border-ink-800 p-5">
-          <div className="grid gap-x-6 gap-y-5 sm:grid-cols-2">
+        <form onSubmit={handleSubmit} className="panel p-5 sm:p-6">
+          <h2 className="text-[14px] font-semibold text-bone">New provider</h2>
+          <p className="mt-1 text-[11.5px] text-ink-500">
+            Credentials are stored encrypted. Add and test separately.
+          </p>
+          <div className="mt-5 grid gap-x-6 gap-y-5 sm:grid-cols-2">
             <div>
               <label htmlFor="provider-type" className="label-micro">
                 Type
@@ -334,7 +341,7 @@ export function ProviderSettingsPage() {
               </div>
             )}
 
-            <label className="flex cursor-pointer items-center gap-2 self-end pb-2 text-[12px] text-ink-400">
+            <label className="flex cursor-pointer items-center gap-2 self-end pb-2 text-[12px] text-ink-400 sm:col-span-2">
               <input
                 type="checkbox"
                 checked={makeDefault}
@@ -345,7 +352,7 @@ export function ProviderSettingsPage() {
             </label>
           </div>
 
-          <div className="mt-6 flex flex-col gap-3 border-t border-ink-800 pt-4 sm:flex-row sm:items-center">
+          <div className="mt-5 flex flex-col gap-3 border-t border-hairline pt-4 sm:flex-row sm:items-center">
             <button type="submit" disabled={submitting} className="btn btn-primary">
               {submitting ? 'Saving…' : 'Save provider'}
             </button>
@@ -358,13 +365,14 @@ export function ProviderSettingsPage() {
       )}
 
       {providers === null && (
-        <p className="font-mono text-[11px] uppercase tracking-[0.12em] text-ink-600">
+        <div className="panel flex items-center gap-2.5 px-4 py-3 text-[12px] text-ink-500">
+          <span className="glyph glyph-live marker-live" aria-hidden="true" />
           Loading providers…
-        </p>
+        </div>
       )}
 
       {providers !== null && providers.length === 0 && !formOpen && (
-        <div className="border-t border-ink-800 pt-5">
+        <div className="panel px-5 py-5">
           <p className="text-[13px] leading-relaxed text-ink-400">
             No provider configured. Add an OpenAI-compatible endpoint or a local Ollama
             runtime before running a workflow.
@@ -373,7 +381,7 @@ export function ProviderSettingsPage() {
       )}
 
       {providers !== null && providers.length > 0 && (
-        <ul>
+        <ul className="overflow-hidden rounded-card border border-hairline bg-white/[0.02]">
           {providers.map((provider) => (
             <ProviderRow
               key={provider.id}

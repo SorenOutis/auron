@@ -15,7 +15,7 @@ import logging
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -44,6 +44,16 @@ from app.workflows.states import TERMINAL_STATUSES, EventType, RunStatus
 logger = logging.getLogger(__name__)
 
 _TERMINAL_VALUES = tuple(status.value for status in TERMINAL_STATUSES)
+
+#: A run in one of these states still owns a live task. Deleting its workflow would pull
+#: the rows out from under that task, so deletion waits for cancellation. A parked
+#: `awaiting_approval` run is deliberately absent: no engine is running, and the reader
+#: may discard a conversation they no longer want without first deciding it.
+_RUNNING_VALUES = tuple(
+    status.value
+    for status in RunStatus
+    if status not in TERMINAL_STATUSES and status is not RunStatus.AWAITING_APPROVAL
+)
 
 #: Keeps a reference to in-flight run tasks so they are not garbage collected mid-run.
 _active_tasks: set[asyncio.Task[None]] = set()
@@ -92,6 +102,31 @@ async def get_workflow(
     if workflow is None or workflow.user_id != user_id:
         raise NotFoundError("Workflow not found")
     return workflow
+
+
+async def delete_workflow(session: AsyncSession, workflow: Workflow) -> None:
+    """Remove a conversation and every row beneath it.
+
+    The foreign keys already cascade from `workflows` through runs, steps, sources,
+    events, reviews, and approvals, so this is one statement rather than a hand-written
+    deletion tree that could miss the next table added under a run.
+    """
+    running = await session.scalar(
+        select(WorkflowRun.id)
+        .where(
+            WorkflowRun.workflow_id == workflow.id,
+            WorkflowRun.status.in_(_RUNNING_VALUES),
+        )
+        .limit(1)
+    )
+    if running is not None:
+        raise AuronError(
+            ErrorCode.CONFLICT,
+            "This conversation has a run in progress. Cancel it before deleting.",
+            status_code=409,
+        )
+    await session.execute(delete(Workflow).where(Workflow.id == workflow.id))
+    await session.commit()
 
 
 async def get_run(session: AsyncSession, user_id: uuid.UUID, run_id: uuid.UUID) -> WorkflowRun:
@@ -542,6 +577,7 @@ async def start_run(
     idempotency_key: str | None,
     trigger: str = "initial",
     budget_overrides: dict[str, int] | None = None,
+    request_text: str | None = None,
     settings: Settings,
 ) -> tuple[WorkflowRun, bool]:
     """Create a queued run, or return the one this idempotency key already created.
@@ -587,6 +623,7 @@ async def start_run(
             status=RunStatus.QUEUED.value,
             budgets_json=budgets.as_dict(),
             idempotency_key=idempotency_key,
+            request_text=request_text,
         )
         session.add(run)
         try:
@@ -618,6 +655,63 @@ def launch_run(run_id: uuid.UUID, settings: Settings) -> asyncio.Task[None]:
 
 
 # --- execution ------------------------------------------------------------
+
+
+#: How much of the previous answer is carried into a follow-up. Long enough to preserve
+#: the thread, short enough that one answer cannot crowd out the new sources and the new
+#: question. The full earlier answer remains on its own run.
+_MAX_PRIOR_ANSWER_CHARS = 6000
+_MAX_PRIOR_REQUEST_CHARS = 1200
+
+
+def _clip(text: str, limit: int) -> str:
+    cleaned = text.strip()
+    if len(cleaned) <= limit:
+        return cleaned
+    return cleaned[:limit].rstrip() + "…"
+
+
+async def _run_objective(
+    session: AsyncSession, run: WorkflowRun, workflow: Workflow
+) -> str:
+    """The objective this run's agents receive.
+
+    An initial run uses the workflow objective unchanged. A follow-up is raw text, so it
+    needs the previous turn around it to be intelligible to a researcher that has never
+    seen this conversation. The raw text stays in `request_text` for the chat; only the
+    engine sees this composed version.
+    """
+    request = (run.request_text or "").strip()
+    if not request:
+        return workflow.objective
+
+    prior = await session.scalar(
+        select(WorkflowRun)
+        .where(
+            WorkflowRun.workflow_id == workflow.id,
+            WorkflowRun.run_number < run.run_number,
+            WorkflowRun.final_output.is_not(None),
+        )
+        .order_by(WorkflowRun.run_number.desc())
+        .limit(1)
+    )
+    if prior is None or not (prior.final_output or "").strip():
+        return request
+
+    prior_request = prior.request_text or workflow.objective
+    nl = chr(10)
+    sections = [
+        "This is a follow-up in an ongoing conversation. Answer the new request in the "
+        "context of the earlier exchange; do not restart the original task.",
+        f"Earlier request:{nl}" + _clip(prior_request, _MAX_PRIOR_REQUEST_CHARS),
+        "Earlier answer, for context only. Its citation labels belong to the earlier run:"
+        + nl
+        + _clip(prior.final_output or "", _MAX_PRIOR_ANSWER_CHARS),
+        f"Follow-up request:{nl}" + request,
+        "Retrieve fresh web sources for the follow-up, and cite only the sources retrieved "
+        "in this run. Do not reuse citation labels from the earlier answer.",
+    ]
+    return (nl + nl).join(sections)
 
 
 async def _build_engine(
@@ -657,6 +751,7 @@ async def _build_engine(
         session,
         run=run,
         workflow=workflow,
+        objective=await _run_objective(session, run, workflow),
         budgets=budgets,
         resolver=build_resolver(primary, fallback, settings),
         search=search,

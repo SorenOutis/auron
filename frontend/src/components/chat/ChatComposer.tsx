@@ -1,0 +1,122 @@
+import { useEffect, useRef } from 'react'
+import type { FormEvent } from 'react'
+
+/**
+ * The composer.
+ *
+ * One floating material surface, not a form inside a frame. Enter sends, Shift+Enter
+ * makes a line: the contract every chat window already has. The field grows with the
+ * text up to a limit and then scrolls, so a long task does not turn the page into one
+ * field.
+ */
+export function ChatComposer({
+  value,
+  onChange,
+  onSubmit,
+  disabled = false,
+  autoFocus = false,
+  note,
+  error,
+  placeholder = 'Ask Auron to research, verify, and write…',
+}: {
+  value: string
+  onChange: (value: string) => void
+  onSubmit: () => void
+  disabled?: boolean
+  autoFocus?: boolean
+  note?: string
+  error?: string | null
+  placeholder?: string
+}) {
+  const field = useRef<HTMLTextAreaElement | null>(null)
+
+  useEffect(() => {
+    const element = field.current
+    if (element === null) return
+    element.style.height = 'auto'
+    element.style.height = `${Math.min(element.scrollHeight, 176)}px`
+  }, [value])
+
+  useEffect(() => {
+    if (!autoFocus) return
+    // A phone opens the keyboard when a field takes focus, which would cover the very
+    // welcome screen it was meant to invite a question from.
+    const wide = window.matchMedia?.('(min-width: 768px)').matches ?? true
+    if (wide) field.current?.focus()
+  }, [autoFocus])
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    if (disabled || value.trim() === '') return
+    onSubmit()
+  }
+
+  const canSend = !disabled && value.trim() !== ''
+
+  return (
+    <div className="px-3 pb-4 pt-2 sm:px-6 sm:pb-5">
+      <form onSubmit={submit} className="mx-auto w-full max-w-[760px]">
+        {error !== undefined && error !== null && (
+          <p
+            role="alert"
+            className="mb-2.5 rounded-xl border border-rust/20 bg-rust/[0.08] px-3 py-2 text-[12px] leading-relaxed text-rust"
+          >
+            {error}
+          </p>
+        )}
+
+        <div className="rounded-composer border border-white/[0.1] bg-[#1e1c19] shadow-composer transition-[border-color,box-shadow] duration-200 focus-within:border-white/[0.17] focus-within:shadow-[0_20px_60px_rgba(0,0,0,0.45),0_0_0_3px_rgba(232,114,76,0.08)]">
+          <label htmlFor="chat-composer" className="sr-only">
+            Message Auron
+          </label>
+          <textarea
+            id="chat-composer"
+            ref={field}
+            rows={1}
+            value={value}
+            onChange={(event) => onChange(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault()
+                if (canSend) onSubmit()
+              }
+            }}
+            placeholder={placeholder}
+            className="block max-h-44 min-h-[64px] w-full resize-none rounded-t-composer bg-transparent px-4 pb-1 pt-3 text-[15px] leading-[1.5] text-bone outline-none placeholder:text-ink-600 focus:outline-none focus-visible:outline-none sm:min-h-[48px]"
+            aria-describedby={note !== undefined ? 'composer-note' : undefined}
+          />
+
+          <div className="flex items-center justify-between gap-3 px-2.5 pb-2 pl-4">
+            <span id="composer-note" className="text-[10.5px] text-ink-600">
+              {note ?? 'Enter to send · Shift+Enter for a new line'}
+            </span>
+            <button
+              type="submit"
+              disabled={!canSend}
+              aria-label="Send message"
+              className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-ember text-[#1c0e09] shadow-[0_1px_0_rgba(255,255,255,0.22)_inset] transition-all duration-200 hover:bg-[#f07c55] active:scale-95 disabled:cursor-not-allowed disabled:bg-white/[0.07] disabled:text-ink-600 disabled:shadow-none sm:size-8"
+            >
+              <svg
+                viewBox="0 0 20 20"
+                className="size-[15px]"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M10 15V5M5.5 9.5 10 5l4.5 4.5" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <p className="mt-2 hidden text-center text-[10.5px] leading-relaxed text-ink-600 sm:block">
+          Auron plans the task, retrieves sources, and checks its own claims · generated
+          content may be inaccurate
+        </p>
+      </form>
+    </div>
+  )
+}

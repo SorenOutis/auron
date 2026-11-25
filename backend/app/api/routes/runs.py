@@ -49,7 +49,7 @@ from app.schemas.workflow import (
     StepOut,
 )
 from app.services import export as export_service
-from app.services import export_document, export_sheet
+from app.services import export_document, export_presentation, export_sheet
 from app.services import workflows as service
 from app.workflows.events import (
     format_sse,
@@ -420,6 +420,7 @@ def _run_payload(
 _MEDIA_TYPES = {
     "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "pdf": "application/pdf",
+    "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 }
 
@@ -433,6 +434,16 @@ def _document(
     approvals = run["approvals"]
     if format == "xlsx":
         return export_sheet.render_xlsx(
+            workflow=workflow,
+            run=run,
+            steps=steps,
+            sources=sources,
+            findings=findings,
+            reviews=reviews,
+            approvals=approvals,
+        )
+    if format == "pptx":
+        return export_presentation.render_pptx(
             workflow=workflow,
             run=run,
             steps=steps,
@@ -461,13 +472,14 @@ async def export_run(
     run_id: uuid.UUID,
     user: CurrentUser,
     session: DbSession,
-    format: str = Query(default="md", pattern="^(md|json|docx|pdf|xlsx)$"),
+    format: str = Query(default="md", pattern="^(md|json|docx|pdf|xlsx|pptx)$"),
 ) -> Response:
     """The finished run as a document, a spreadsheet, or the full JSON record (plan 9.4).
 
-    Markdown and JSON are the canonical forms; Word, PDF and Excel are presentations of the
-    same material for readers who will not open a `.md` file. All of them are built from the
-    same payload, so a format cannot quietly omit a section the others print.
+    Markdown and JSON are the canonical forms; Word, PDF, PowerPoint and Excel are
+    presentations of the same material for readers who will not open a `.md` file. All of
+    them are built from the same payload, so a format cannot quietly omit a section the
+    others print.
     """
     run, workflow, steps, sources, reviews, approvals = await service.load_run_bundle(
         session, user.id, run_id
@@ -535,7 +547,7 @@ async def export_run(
         )
         return JSONResponse(body, headers={"Content-Disposition": disposition})
 
-    if format in ("docx", "pdf", "xlsx"):
+    if format in ("docx", "pdf", "pptx", "xlsx"):
         return Response(
             _document(
                 format,

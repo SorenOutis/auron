@@ -95,7 +95,10 @@ function renderInline(text: string): ReactNode[] {
       )
     } else if (token.startsWith('`')) {
       parts.push(
-        <code key={`c${match.index}`} className="font-mono text-[12px] text-ink-200">
+        <code
+          key={`c${match.index}`}
+          className="rounded-[5px] bg-white/[0.06] px-1 py-0.5 font-mono text-[12px] text-ink-200"
+        >
           {token.slice(1, -1)}
         </code>,
       )
@@ -103,7 +106,10 @@ function renderInline(text: string): ReactNode[] {
       // Source markers are the audit trail, so they are visually distinct from prose
       // rather than buried in it.
       parts.push(
-        <span key={`s${match.index}`} className="font-mono text-[12px] text-ember">
+        <span
+          key={`s${match.index}`}
+          className="mx-0.5 rounded-[4px] bg-ember/10 px-1 py-0.5 font-mono text-[11px] text-ember-soft"
+        >
           {token}
         </span>,
       )
@@ -125,10 +131,10 @@ export function Markdown({ source }: { source: string }) {
         if (block.kind === 'heading') {
           const className =
             block.level === 1
-              ? 'font-serif text-[22px] leading-tight tracking-tight text-bone'
+              ? 'text-[22px] font-semibold leading-tight tracking-[-0.025em] text-bone'
               : block.level === 2
-                ? 'font-serif text-[17px] leading-snug text-bone'
-                : 'font-serif text-[15px] leading-snug text-ink-200'
+                ? 'text-[17px] font-semibold leading-snug tracking-[-0.015em] text-bone'
+                : 'text-[15px] font-semibold leading-snug text-ink-200'
           const Tag = (`h${block.level}` as unknown) as 'h1'
           return (
             <Tag key={index} className={`${className} pt-2 first:pt-0`}>

@@ -61,6 +61,7 @@ const WORKFLOW: WorkflowDetail = {
       started_at: '2026-01-01T10:00:01Z',
       completed_at: '2026-01-01T10:00:31Z',
       cancel_requested_at: null,
+      request_text: null,
     },
   ],
 }
