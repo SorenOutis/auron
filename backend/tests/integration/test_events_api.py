@@ -226,7 +226,7 @@ async def test_run_events_are_not_visible_to_another_account(stack: Stack):
             assert (await client.get(f"/api/runs/{run_id}/events/replay")).status_code == 404
             # Every export format is loaded through the same bundle, so ownership is
             # checked once — but that is a claim about the code, so all of them are tried.
-            for export_format in ("md", "json", "docx", "pdf", "xlsx"):
+            for export_format in ("md", "json", "docx", "pdf", "xlsx", "pptx"):
                 response = await client.get(f"/api/runs/{run_id}/export?format={export_format}")
                 assert response.status_code == 404, export_format
             # And the history is scoped to the caller, not global.

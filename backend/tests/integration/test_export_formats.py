@@ -36,6 +36,11 @@ async def finished_run(stack: Stack) -> str:
         ),
         ("pdf", "application/pdf", ".pdf"),
         (
+            "pptx",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            ".pptx",
+        ),
+        (
             "xlsx",
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             ".xlsx",

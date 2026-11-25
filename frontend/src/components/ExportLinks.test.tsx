@@ -10,6 +10,7 @@ describe('ExportLinks', () => {
     const expected: [string, string][] = [
       ['Word', 'docx'],
       ['PDF', 'pdf'],
+      ['PowerPoint', 'pptx'],
       ['Markdown', 'md'],
       ['Excel', 'xlsx'],
       ['JSON', 'json'],
@@ -26,9 +27,9 @@ describe('ExportLinks', () => {
     const terms = screen.getAllByRole('term').map((term) => term.textContent)
     const descriptions = screen.getAllByRole('definition').map((cell) => cell.textContent ?? '')
 
-    expect(terms).toEqual(['document', 'data'])
-    expect(descriptions[0]).toContain('the deliverable, its sources and its findings')
-    expect(descriptions[1]).toContain('the run as a record')
+    expect(terms).toEqual(['Document', 'Data'])
+    expect(descriptions[0]).toContain('The deliverable, its sources and its findings')
+    expect(descriptions[1]).toContain('The run as a record')
   })
 
   it('names the file extension where it is not obvious from the label', () => {
