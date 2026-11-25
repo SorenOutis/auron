@@ -127,6 +127,147 @@ async def test_workflow_list_and_detail_reflect_the_run(stack: Stack):
     assert body["runs"][0]["status"] == "completed"
 
 
+# --- conversations --------------------------------------------------------
+
+
+async def test_a_follow_up_is_the_next_turn_in_the_same_conversation(stack: Stack):
+    async with stack.client() as client:
+        workflow = await _create_workflow(client)
+        first = await _start_run(client, workflow["id"])
+        await _wait_for_terminal(client, first.json()["run"]["id"])
+
+        follow_up = await _start_run(
+            client, workflow["id"], message="What about queueing delay at the uplink?"
+        )
+        assert follow_up.status_code == 202, follow_up.text
+        assert follow_up.json()["run"]["run_number"] == 2
+        # The chat displays this text as the second user turn.
+        assert follow_up.json()["run"]["request_text"] == (
+            "What about queueing delay at the uplink?"
+        )
+
+        second = await _wait_for_terminal(client, follow_up.json()["run"]["id"])
+        detail = await client.get(f"/api/workflows/{workflow['id']}")
+
+    assert second["status"] == "completed"
+    body = detail.json()
+    # Newest first: the reader sees one conversation, not a second workflow.
+    assert [run["run_number"] for run in body["runs"]] == [2, 1]
+    assert body["runs"][0]["request_text"] == "What about queueing delay at the uplink?"
+    assert body["runs"][1]["request_text"] is None
+    assert body["runs"][1]["status"] == "completed"
+
+
+async def test_a_follow_up_hands_the_agents_the_earlier_turn(stack: Stack):
+    async with stack.client() as client:
+        workflow = await _create_workflow(client)
+        first = await _start_run(client, workflow["id"])
+        first_run = await _wait_for_terminal(client, first.json()["run"]["id"])
+
+        request = "How does that change during an uplink stall?"
+        follow_up = await _start_run(client, workflow["id"], message=request)
+        second = await _wait_for_terminal(client, follow_up.json()["run"]["id"])
+
+    async with stack.maker() as session:
+        step = await session.scalar(
+            select(WorkflowStep)
+            .where(WorkflowStep.run_id == uuid.UUID(second["id"]))
+            .where(WorkflowStep.step_key == "orchestrator")
+        )
+
+    assert step is not None and step.input_json is not None
+    objective = step.input_json["objective"]
+    # The agent has never seen this conversation, so the composed objective carries the
+    # question already answered and the new one; "that" needs a referent.
+    assert request in objective
+    assert request in objective.split("Follow-up request:")[1]
+    assert first_run["final_output"].strip()[:200] in objective
+    # Fresh evidence for this turn, not a reuse of the earlier run's labels.
+    assert "Do not reuse citation labels from the earlier answer" in objective
+
+
+# --- deletion -------------------------------------------------------------
+
+
+async def test_deleting_a_conversation_removes_its_runs_and_record(stack: Stack):
+    async with stack.client() as client:
+        workflow = await _create_workflow(client)
+        started = await _start_run(client, workflow["id"])
+        await _wait_for_terminal(client, started.json()["run"]["id"])
+
+        response = await client.delete(f"/api/workflows/{workflow['id']}")
+        detail = await client.get(f"/api/workflows/{workflow['id']}")
+        listed = await client.get("/api/workflows")
+
+    assert response.status_code == 204
+    assert detail.status_code == 404
+    assert all(item["id"] != workflow["id"] for item in listed.json()["items"])
+
+    async with stack.maker() as session:
+        assert await session.get(Workflow, uuid.UUID(workflow["id"])) is None
+        run_ids = list(
+            (
+                await session.execute(
+                    select(WorkflowRun.id).where(
+                        WorkflowRun.workflow_id == uuid.UUID(workflow["id"])
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        step_ids = list(
+            (
+                await session.execute(
+                    select(WorkflowStep.id).where(WorkflowStep.run_id.in_(run_ids))
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert run_ids == []
+    assert step_ids == []
+
+
+async def test_deleting_a_conversation_is_refused_while_a_run_is_active(stack: Stack):
+    async with stack.client() as client:
+        workflow = await _create_workflow(client)
+        async with stack.maker() as session:
+            session.add(
+                WorkflowRun(
+                    workflow_id=uuid.UUID(workflow["id"]),
+                    run_number=1,
+                    status="planning",
+                    trigger="initial",
+                )
+            )
+            await session.commit()
+
+        response = await client.delete(f"/api/workflows/{workflow['id']}")
+
+    assert response.status_code == 409
+    assert "Cancel it before deleting" in response.text
+
+
+async def test_a_parked_conversation_can_be_discarded_without_a_decision(stack: Stack):
+    async with stack.client() as client:
+        workflow = await _create_workflow(client)
+        async with stack.maker() as session:
+            session.add(
+                WorkflowRun(
+                    workflow_id=uuid.UUID(workflow["id"]),
+                    run_number=1,
+                    status="awaiting_approval",
+                    trigger="initial",
+                )
+            )
+            await session.commit()
+
+        response = await client.delete(f"/api/workflows/{workflow['id']}")
+
+    assert response.status_code == 204
+
+
 # --- idempotency ----------------------------------------------------------
 
 

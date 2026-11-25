@@ -4,7 +4,7 @@ function Marker({ status }: { status: Status }) {
   if (status === 'idle') {
     return (
       <span
-        className="absolute -left-[24px] top-[6px] size-[7px] border border-ink-600 bg-ink-950"
+        className="absolute -left-[24px] top-[6px] size-[7px] rounded-full border border-ink-600 bg-ink-950"
         aria-hidden="true"
       />
     )
@@ -18,7 +18,7 @@ function Marker({ status }: { status: Status }) {
           ? 'bg-ochre'
           : 'bg-moss'
   return (
-    <span className={`absolute -left-[24px] top-[6px] size-[7px] ${fill}`} aria-hidden="true" />
+    <span className={`absolute -left-[24px] top-[6px] size-[7px] rounded-full ${fill}`} aria-hidden="true" />
   )
 }
 
@@ -68,14 +68,14 @@ function Child({ child }: { child: TimelineChild }) {
   if (child.kind === 'sources') {
     return (
       <div className="evidence mt-2">
-        <div className="flex items-baseline justify-between border-b border-ink-800 px-3 py-1.5">
+        <div className="flex items-baseline justify-between border-b border-hairline px-3 py-2">
           <span className="label-micro">sources · {child.sources.length} retrieved</span>
         </div>
         <ol>
           {child.sources.map((source) => (
             <li
               key={source.source_id}
-              className="flex items-baseline gap-3 border-b border-ink-850 px-3 py-1.5 last:border-b-0"
+              className="flex items-baseline gap-3 border-b border-hairline px-3 py-1.5 last:border-b-0"
             >
               <span className="w-6 shrink-0 font-mono text-[10px] text-ink-500">
                 {source.source_id}
@@ -135,21 +135,32 @@ function Child({ child }: { child: TimelineChild }) {
  * The run, told as it happened: one continuous rail, newest at the bottom, each node
  * carrying the evidence it produced.
  */
-export function AgentActivity({ items, live }: { items: TimelineItem[]; live: boolean }) {
+export function AgentActivity({
+  items,
+  live,
+  heading = true,
+}: {
+  items: TimelineItem[]
+  live: boolean
+  /** False when the caller already supplies the section label, as the chat turn does. */
+  heading?: boolean
+}) {
   if (items.length === 0) return null
 
   return (
-    <section aria-labelledby="activity-heading">
-      <div className="flex items-baseline justify-between">
-        <h2 id="activity-heading" className="label-micro">
-          {live ? 'Activity' : 'Recorded activity'}
-        </h2>
-        <span className="font-mono text-[10px] text-ink-600">
-          {items.length} step{items.length === 1 ? '' : 's'}
-        </span>
-      </div>
+    <section aria-labelledby={heading ? 'activity-heading' : undefined}>
+      {heading && (
+        <div className="flex items-baseline justify-between">
+          <h2 id="activity-heading" className="label-micro">
+            {live ? 'Activity' : 'Recorded activity'}
+          </h2>
+          <span className="font-mono text-[10px] text-ink-600">
+            {items.length} step{items.length === 1 ? '' : 's'}
+          </span>
+        </div>
+      )}
 
-      <ol className="mt-3">
+      <ol className={heading ? 'mt-3' : undefined}>
         {items.map((item) => (
           <li key={item.key} className="rail pb-5 last:pb-0">
             <Marker status={item.status} />

@@ -204,6 +204,7 @@ class WorkflowEngine:
         *,
         run: WorkflowRun,
         workflow: Workflow,
+        objective: str | None = None,
         budgets: Budgets,
         resolver: ProviderResolver,
         search: SearchProvider | None,
@@ -213,6 +214,10 @@ class WorkflowEngine:
         self.session = session
         self.run = run
         self.workflow = workflow
+        #: The prompt for this run. Equal to the workflow objective on a first run; on a
+        #: follow-up it includes the previous turn so the agents are not handed an
+        #: orphaned sentence.
+        self.objective = (objective or workflow.objective).strip() or workflow.objective
         self.budgets = budgets
         self.resolver = resolver
         self.search = search
@@ -566,7 +571,7 @@ class WorkflowEngine:
             "orchestrator",
             "orchestrator",
             {
-                "objective": self.workflow.objective,
+                "objective": self.objective,
                 "instructions": self.workflow.instructions,
                 "max_revision_rounds": self.budgets.max_revision_rounds,
             },
@@ -576,7 +581,7 @@ class WorkflowEngine:
                 step,
                 lambda: orchestrator.plan_workflow(
                     self.resolver,
-                    objective=self.workflow.objective,
+                    objective=self.objective,
                     instructions=self.workflow.instructions,
                     revision_round_limit=self.budgets.max_revision_rounds,
                     max_tokens=self.budgets.max_tokens_per_call,
@@ -625,7 +630,7 @@ class WorkflowEngine:
         step = await self._begin_step(
             "research",
             "researcher",
-            {"objective": self.workflow.objective, "plan": plan.model_dump()},
+            {"objective": self.objective, "plan": plan.model_dump()},
         )
         try:
             if self.search is None:
@@ -642,7 +647,7 @@ class WorkflowEngine:
                 lambda: researcher.research(
                     self.resolver,
                     self.search,
-                    objective=self.workflow.objective,
+                    objective=self.objective,
                     plan=plan,
                     max_sources=self.budgets.max_sources_per_run,
                     max_tokens=self.budgets.max_tokens_per_call,
@@ -693,7 +698,7 @@ class WorkflowEngine:
             "analysis",
             "analyst",
             {
-                "objective": self.workflow.objective,
+                "objective": self.objective,
                 "plan": plan.model_dump(),
                 "source_ids": [source.source_id for source in sources],
             },
@@ -703,7 +708,7 @@ class WorkflowEngine:
                 step,
                 lambda: analyst.analyze(
                     self.resolver,
-                    objective=self.workflow.objective,
+                    objective=self.objective,
                     instructions=self.workflow.instructions,
                     plan=plan,
                     research_output=research_output,
@@ -749,7 +754,7 @@ class WorkflowEngine:
             step_key,
             "writer",
             {
-                "objective": self.workflow.objective,
+                "objective": self.objective,
                 "plan": plan.model_dump(),
                 "source_ids": [source.source_id for source in sources],
                 "round": round_number,
@@ -761,7 +766,7 @@ class WorkflowEngine:
                 step,
                 lambda: writer.write_draft(
                     self.resolver,
-                    objective=self.workflow.objective,
+                    objective=self.objective,
                     instructions=self.workflow.instructions,
                     plan=plan,
                     research_output=research_output,
@@ -812,7 +817,7 @@ class WorkflowEngine:
             f"fact_check.r{round_number}",
             "fact_checker",
             {
-                "objective": self.workflow.objective,
+                "objective": self.objective,
                 "round": round_number,
                 "source_ids": [source.source_id for source in sources],
             },
@@ -822,7 +827,7 @@ class WorkflowEngine:
                 step,
                 lambda: fact_checker.check_draft(
                     self.resolver,
-                    objective=self.workflow.objective,
+                    objective=self.objective,
                     markdown=markdown,
                     sources=sources,
                     max_tokens=self.budgets.max_tokens_per_call,
@@ -899,7 +904,7 @@ class WorkflowEngine:
             f"review.r{round_number}",
             "reviewer",
             {
-                "objective": self.workflow.objective,
+                "objective": self.objective,
                 "round": round_number,
                 "findings": [finding.model_dump() for finding in findings],
                 "max_revision_rounds": self.budgets.max_revision_rounds,
@@ -910,7 +915,7 @@ class WorkflowEngine:
                 step,
                 lambda: reviewer.review_draft(
                     self.resolver,
-                    objective=self.workflow.objective,
+                    objective=self.objective,
                     instructions=self.workflow.instructions,
                     plan=plan,
                     markdown=markdown,

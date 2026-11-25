@@ -1,36 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useState } from 'react'
 
 import { AgentActivity } from '../components/AgentActivity'
 import { ExportLinks } from '../components/ExportLinks'
 import { Markdown } from '../components/Markdown'
 import { RunProgress } from '../components/RunProgress'
-import { describeError } from '../features/auth/AuthContext'
-import { api } from '../lib/api'
-import type {
-  ApprovalDecision,
-  RunDetail,
-  RunEvent,
-  RunStatus,
-  WorkflowDetail,
-  WorkflowStep,
-} from '../lib/api'
-import { isTerminalEvent, subscribeToRun } from '../lib/events'
-import { buildTimeline } from '../lib/timeline'
-
-const ACTIVE: RunStatus[] = [
-  'queued',
-  'planning',
-  'researching',
-  'analyzing',
-  'writing',
-  'fact_checking',
-  'reviewing',
-  'awaiting_approval',
-]
-
-/** How many events the monitor keeps in the DOM. A long run can emit dozens; the run
- *  record, not this list, is the complete history. */
-const MAX_EVENTS = 50
+import { useRunMonitor } from '../features/runs/useRunMonitor'
+import type { ApprovalDecision, RunDetail, RunEvent, RunStatus, WorkflowStep } from '../lib/api'
+import { isActiveStatus } from '../lib/status'
 
 // The button says "Approve"; the record says what happened.
 const DECISION_LABELS: Record<string, string> = {
@@ -58,10 +34,6 @@ function statusTone(status: RunStatus): { glyph: string; tone: string; label: st
     return { glyph: 'glyph-idle', tone: 'text-ink-400', label: 'cancelled' }
   if (status === 'draft') return { glyph: 'glyph-idle', tone: 'text-ink-400', label: 'not run yet' }
   return { glyph: 'glyph-warn', tone: 'text-ochre', label: status.replace(/_/g, ' ') }
-}
-
-function isActive(status: RunStatus): boolean {
-  return ACTIVE.includes(status)
 }
 
 function formatWhen(value: string | null): string {
@@ -133,12 +105,12 @@ function eventDetail(event: RunEvent): string | null {
 function StepRow({ step }: { step: WorkflowStep }) {
   const failed = step.status === 'failed'
   return (
-    <tr className="border-b border-ink-800 align-top">
+    <tr className="border-b border-hairline align-top">
       <td className="py-2.5 pr-4">
         <span className="font-mono text-[12px] text-bone">{step.step_key}</span>
         {/* The agent version is the first thing to drop on a narrow screen: at 390px it
             pushed "attempt 3" to wrap mid-token. */}
-        <span className="ml-2 hidden font-mono text-[10px] uppercase tracking-[0.1em] text-ink-600 sm:inline">
+        <span className="ml-2 hidden text-[9.5px] text-ink-600 sm:inline">
           {step.agent_version}
         </span>
         {step.attempt > 1 && (
@@ -171,7 +143,7 @@ function StepRow({ step }: { step: WorkflowStep }) {
 function EventLine({ event }: { event: RunEvent }) {
   const detail = eventDetail(event)
   return (
-    <li className="flex gap-4 border-b border-ink-800 py-2 last:border-b-0">
+    <li className="flex gap-4 border-b border-hairline py-2 last:border-b-0">
       <span className="w-16 shrink-0 font-mono text-[10px] text-ink-600">
         {formatClock(event.created_at)}
       </span>
@@ -188,201 +160,37 @@ function EventLine({ event }: { event: RunEvent }) {
   )
 }
 
-export function WorkflowPage({ workflowId }: { workflowId: string }) {
-  const [workflow, setWorkflow] = useState<WorkflowDetail | null>(null)
-  const [run, setRun] = useState<RunDetail | null>(null)
-  const [events, setEvents] = useState<RunEvent[]>([])
-  const [streaming, setStreaming] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+export function WorkflowPage({
+  workflowId,
+  onBack,
+}: {
+  workflowId: string
+  /** Present when the page is opened from the chat: the conversation is still there. */
+  onBack?: () => void
+}) {
   //: The note attached to a revision request or a rejection. Required for both: "make it
   //: better" is not an instruction, and a rejection with no reason is not a review.
   const [approvalNote, setApprovalNote] = useState('')
-  const [deciding, setDeciding] = useState(false)
-  const pollTimer = useRef<number | null>(null)
-  //: Guards against a late event from a previous run appending to the current list.
-  const eventsRunId = useRef<string | null>(null)
-  const selectedRunId = useRef<string | null>(null)
-
-  const loadRun = useCallback(async (runId: string) => {
-    const detail = await api.getRun(runId)
-    selectedRunId.current = runId
-    setRun(detail)
-    return detail
-  }, [])
-
-  const refresh = useCallback(
-    async (preferredRunId?: string) => {
-      try {
-        const detail = await api.getWorkflow(workflowId)
-        setWorkflow(detail)
-        const target = preferredRunId ?? selectedRunId.current ?? detail.runs[0]?.id
-        const exists = target !== null && detail.runs.some((item) => item.id === target)
-        const runId = exists ? target : detail.runs[0]?.id
-        if (runId !== undefined) {
-          await loadRun(runId)
-        } else {
-          setRun(null)
-        }
-        setError(null)
-        return detail
-      } catch (caught) {
-        setError(describeError(caught))
-        return null
-      }
-    },
-    [workflowId, loadRun],
-  )
-
-  useEffect(() => {
-    void refresh()
-  }, [refresh])
-
-  // Load the recorded event log for the selected run. Cheap and bounded, and it means a
-  // reopened run shows what happened without waiting for a stream to replay.
-  useEffect(() => {
-    if (run === null) {
-      setEvents([])
-      return
-    }
-    eventsRunId.current = run.id
-    let cancelled = false
-    void api
-      .getRunEvents(run.id)
-      .then((history) => {
-        if (!cancelled && eventsRunId.current === run.id) {
-          setEvents(history.slice(-MAX_EVENTS).reverse())
-        }
-      })
-      .catch(() => {
-        // The log is advisory; the run record above it is authoritative.
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [run?.id])
-
-  // Live tail while the run is in flight. The stream is a convenience: terminal events
-  // and any reconnect both trigger a refetch of the run record, which is the truth.
-  useEffect(() => {
-    if (run === null || !isActive(run.status)) return
-
-    setStreaming(true)
-    const runId = run.id
-    const unsubscribe = subscribeToRun(runId, {
-      onEvent: (event) => {
-        if (eventsRunId.current !== runId) return
-        setEvents((current) => {
-          if (current.some((item) => item.id === event.id)) return current
-          return [event, ...current].slice(0, MAX_EVENTS)
-        })
-        if (isTerminalEvent(event.type)) {
-          setStreaming(false)
-          void loadRun(runId).catch((caught: unknown) => setError(describeError(caught)))
-          void refresh(runId)
-        }
-      },
-      onResync: () => {
-        // The server told us it fell behind: resubscribe from scratch by refetching, and
-        // the next mount replays everything from the database.
-        void loadRun(runId).catch((caught: unknown) => setError(describeError(caught)))
-      },
-      onClosed: () => setStreaming(false),
-    })
-
-    return () => {
-      unsubscribe()
-      setStreaming(false)
-    }
-  }, [run?.id, run?.status, loadRun, refresh])
-
-  // Safety net: a slow poll while active, so a stream that never opened (wrong proxy,
-  // older browser) cannot leave the page frozen on "running" forever.
-  useEffect(() => {
-    if (run === null || !isActive(run.status)) return
-
-    pollTimer.current = window.setTimeout(() => {
-      // Refreshes the workflow as well as the run: the history list below is built from
-      // the workflow's runs, and a row still reading "queued" next to a header reading
-      // "planning" is the kind of small lie this project keeps trying not to tell.
-      void refresh(run.id).catch((caught: unknown) => setError(describeError(caught)))
-    }, 3000)
-
-    return () => {
-      if (pollTimer.current !== null) window.clearTimeout(pollTimer.current)
-    }
-  }, [run, refresh])
-
-  const startRun = async () => {
-    setBusy(true)
-    setError(null)
-    try {
-      const { run: started } = await api.startRun(workflowId, crypto.randomUUID())
-      selectedRunId.current = started.id
-      await loadRun(started.id)
-      await refresh(started.id)
-    } catch (caught) {
-      setError(describeError(caught))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const cancelRun = async () => {
-    if (run === null) return
-    setBusy(true)
-    try {
-      await api.cancelRun(run.id)
-      await loadRun(run.id)
-    } catch (caught) {
-      setError(describeError(caught))
-    } finally {
-      setBusy(false)
-    }
-  }
+  const {
+    workflow,
+    run,
+    events,
+    streaming,
+    error,
+    busy,
+    deciding,
+    planned,
+    timeline,
+    startRun,
+    cancelRun,
+    decide: decideRun,
+    openRun,
+  } = useRunMonitor(workflowId)
 
   const decide = async (decision: ApprovalDecision) => {
-    if (run === null) return
-    setDeciding(true)
-    setError(null)
-    try {
-      await api.decideApproval(run.id, decision, approvalNote.trim())
-      setApprovalNote('')
-      // The run may already be finished (approve, reject) or about to resume (revise), so
-      // read it again rather than assuming a status.
-      await loadRun(run.id)
-      await refresh(run.id)
-    } catch (caught) {
-      setError(describeError(caught))
-    } finally {
-      setDeciding(false)
-    }
+    await decideRun(decision, approvalNote.trim())
+    setApprovalNote('')
   }
-
-  const openRun = async (runId: string) => {
-    setError(null)
-    try {
-      await loadRun(runId)
-    } catch (caught) {
-      setError(describeError(caught))
-    }
-  }
-
-  //: The planned node sequence is carried by the `plan.created` event, which is the
-  //: engine's own statement of what this run intends to do (after masking branches the
-  //: build cannot execute). Deriving it in the client would be a second, drifting copy.
-  const planned = useMemo(() => {
-    const source = events.find((event) => event.type === 'plan.created')
-    const steps = source?.data?.steps
-    return Array.isArray(steps) ? steps.filter((item): item is string => typeof item === 'string') : []
-  }, [events])
-
-  // The same events, grouped into what a person watches: a node, and the evidence it
-  // produced. Rebuilt only when the stream moves, not on every clock tick.
-  const timeline = useMemo(
-    () => buildTimeline(events, { planned, sources: run?.sources ?? [] }),
-    [events, planned, run?.sources],
-  )
 
   if (workflow === null) {
     return (
@@ -399,7 +207,7 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
 
   const status = statusTone(run?.status ?? workflow.status)
   const outputLabel = run !== null ? outputLabelFor(run) : 'Deliverable'
-  const active = run !== null && isActive(run.status)
+  const active = run !== null && isActiveStatus(run.status)
   const cancelRequested = run?.cancel_requested_at != null
   // Deduplicated, order preserved: a revision round repeats the same warning, and the
   // list is meant to be read, not counted.
@@ -418,11 +226,17 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
     : undefined
 
   return (
-    <div className="space-y-10">
-      <header className="border-b border-ink-800 pb-6">
+    <div className="record space-y-5">
+      {onBack !== undefined && (
+        <button type="button" onClick={onBack} className="btn-quiet -ml-2">
+          ← Back to conversation
+        </button>
+      )}
+      <header>
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="max-w-2xl">
-            <h1 className="font-serif text-[26px] leading-tight tracking-tight text-bone">
+            <p className="text-[10.5px] font-medium text-ink-500">Full record</p>
+            <h1 className="mt-1.5 text-[24px] font-semibold leading-tight tracking-[-0.03em] text-bone">
               {workflow.title}
             </h1>
             <p className="mt-2 text-[13px] leading-relaxed text-ink-400">{workflow.objective}</p>
@@ -451,8 +265,8 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
           </div>
         </div>
 
-        <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 font-mono text-[11px] text-ink-500">
-          <span className="flex items-center gap-2">
+        <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-[11px] text-ink-500">
+          <span className="inline-flex items-center gap-2 rounded-full bg-white/[0.05] px-2.5 py-1">
             <span className={`glyph ${status.glyph}`} aria-hidden="true" />
             <span className={status.tone}>{status.label}</span>
           </span>
@@ -484,19 +298,20 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
         {error !== null && (
           <p
             role="alert"
-            className="mt-4 border-l-2 border-rust bg-rust/5 py-1.5 pl-3 text-[12px] text-rust"
+            className="mt-4 rounded-xl border border-rust/20 bg-rust/[0.07] px-3 py-2 text-[12px] text-rust"
           >
             {error}
           </p>
         )}
 
         {run !== null && run.status === 'completed_with_findings' && (
-          <div className="mt-4 border-l-2 border-rust pl-3">
-            <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-rust">
+          <div className="mt-4 rounded-xl border border-rust/20 bg-rust/[0.06] p-3.5">
+            <p className="flex items-center gap-2 text-[11px] font-semibold text-rust">
+              <span className="glyph glyph-bad" aria-hidden="true" />
               Delivered with {run.findings.length} unresolved finding
               {run.findings.length === 1 ? '' : 's'}
             </p>
-            <p className="mt-1 text-[12px] leading-relaxed text-ink-300">
+            <p className="mt-1.5 text-[12px] leading-relaxed text-ink-300">
               The checks did not clear this result. Read the verification section below before
               relying on it.
             </p>
@@ -504,20 +319,18 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
         )}
 
         {run !== null && run.error_code !== null && (
-          <div className="mt-4 border-l-2 border-rust pl-3">
-            <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-rust">
+          <div className="mt-4 rounded-xl border border-rust/20 bg-rust/[0.06] p-3.5">
+            <p className="flex items-center gap-2 text-[11px] font-semibold text-rust">
+              <span className="glyph glyph-bad" aria-hidden="true" />
               Run failed · {run.error_code}
             </p>
-            <p className="mt-1 text-[12px] leading-relaxed text-ink-300">{run.error_message}</p>
+            <p className="mt-1.5 text-[12px] leading-relaxed text-ink-300">{run.error_message}</p>
           </div>
         )}
       </header>
 
         {run !== null && run.awaiting_approval && (
-          <section
-            aria-labelledby="approval-heading"
-            className="border border-ink-700 p-4"
-          >
+          <section aria-labelledby="approval-heading" className="!border-ochre/25 !bg-ochre/[0.045]">
             <h2 id="approval-heading" className="label-micro">
               Approval required
             </h2>
@@ -528,7 +341,7 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
 
             <label
               htmlFor="approval-note"
-              className="mt-4 block font-mono text-[10px] uppercase tracking-[0.12em] text-ink-500"
+              className="mt-4 block text-[11px] font-medium text-ink-400"
             >
               Note
             </label>
@@ -538,9 +351,6 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
               onChange={(event) => setApprovalNote(event.target.value)}
               rows={2}
               placeholder="Required to request a revision or reject: say what is wrong."
-              // The shared `.field` affordance: an underline, not a box. A bordered box
-              // inside a bordered panel reads as two frames, and every other input in
-              // Auron is a rule.
               className="field mt-1.5 resize-y"
             />
 
@@ -592,13 +402,13 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
           <AgentActivity items={timeline} live={active} />
 
           {events.length > 0 && (
-            <details className="border-t border-ink-800 pt-3">
-              <summary className="cursor-pointer font-mono text-[10px] uppercase tracking-[0.16em] text-ink-600 hover:text-ink-400">
+            <details className="rounded-card border border-hairline bg-white/[0.018] px-4 py-3">
+              <summary className="cursor-pointer text-[11.5px] font-medium text-ink-500 hover:text-ink-300">
                 Event log · {events.length}
               </summary>
               {/* The record underneath the narrative. The timeline can be read; this can be
                   matched against a bug report. */}
-              <ol className="mt-2 border-t border-ink-800">
+              <ol className="mt-2 border-t border-hairline">
                 {events.map((event) => (
                   <EventLine key={event.id} event={event} />
                 ))}
@@ -611,14 +421,14 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
               Steps
             </h2>
             <div className="overflow-x-auto">
-            <table className="mt-2 w-full border-collapse text-left">
+            <table className="mt-3 w-full border-collapse text-left">
               <thead>
-                <tr className="border-y border-ink-800">
+                <tr className="border-y border-hairline">
                   {['Step', 'Model', 'Status', 'Tokens out', 'Latency'].map((heading, index) => (
                     <th
                       key={heading}
                       scope="col"
-                      className={`py-2 font-mono text-[10px] font-normal uppercase tracking-[0.12em] text-ink-600 ${
+                      className={`py-2.5 text-[10.5px] font-medium text-ink-600 ${
                         index >= 3 ? 'pr-4 text-right last:pr-0' : 'pr-4'
                       } ${index >= 3 ? 'hidden sm:table-cell' : ''}`}
                     >
@@ -653,7 +463,7 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
               <h2 id="warnings-heading" className="label-micro">
                 Warnings
               </h2>
-              <ul className="mt-2 space-y-1.5 border-t border-ink-800 pt-3">
+              <ul className="mt-3 space-y-1.5 border-t border-hairline pt-3">
                 {warnings.map((warning) => (
                   <li key={warning} className="text-[12px] leading-relaxed text-ochre">
                     {warning}
@@ -673,7 +483,7 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
                   {run.final_output.split(/\s+/).filter(Boolean).length} words
                 </span>
               </div>
-              <article className="mt-3 max-w-[68ch] border-t border-ink-800 pt-5 text-[14px] leading-[1.75]">
+              <article className="mt-4 max-w-[68ch] text-[14.5px] leading-[1.75]">
                 <Markdown source={run.final_output} />
               </article>
             </section>
@@ -690,7 +500,7 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
                 </span>
               </div>
 
-              <ul className="mt-2 divide-y divide-ink-800 border-t border-ink-800">
+              <ul className="mt-2 divide-y divide-hairline border-t border-hairline">
                 {run.reviews.map((review) => (
                   <li key={review.round} className="flex flex-wrap items-baseline gap-x-4 py-2.5">
                     <span className="font-mono text-[11px] text-ink-500">round {review.round}</span>
@@ -739,7 +549,7 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
               {run.approvals.map((approval) => (
                 <div
                   key={`${approval.actor}-${approval.created_at}`}
-                  className="mt-4 flex flex-wrap items-baseline gap-x-4 border-t border-ink-800 pt-3"
+                  className="mt-4 flex flex-wrap items-baseline gap-x-4 border-t border-hairline pt-3"
                 >
                   <span className="font-mono text-[11px] text-ink-500">a person</span>
                   <span className="flex items-center gap-2">
@@ -778,11 +588,11 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
                     sources. Support findings are a model's judgement about whether a source backs
                     a claim.
                   </p>
-                  <ul className="mt-2 divide-y divide-ink-800 border-t border-ink-800">
+                  <ul className="mt-2 divide-y divide-hairline border-t border-hairline">
                     {run.findings.map((finding, index) => (
                       <li key={`${finding.kind}-${index}`} className="flex gap-4 py-2.5">
                         <span
-                          className={`w-16 shrink-0 font-mono text-[10px] uppercase tracking-[0.1em] ${
+                          className={`w-16 shrink-0 text-[10px] font-semibold uppercase tracking-[0.06em] ${
                             finding.severity === 'high'
                               ? 'text-rust'
                               : finding.severity === 'medium'
@@ -828,14 +638,14 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
             Run history
           </h2>
           <div className="overflow-x-auto">
-          <table className="mt-2 w-full border-collapse text-left">
+          <table className="mt-3 w-full border-collapse text-left">
             <thead>
-              <tr className="border-y border-ink-800">
+              <tr className="border-y border-hairline">
                 {['Run', 'Status', 'Duration', 'Tokens', ''].map((heading, index) => (
                   <th
                     key={heading || 'open'}
                     scope="col"
-                    className={`py-2 font-mono text-[10px] font-normal uppercase tracking-[0.12em] text-ink-600 ${
+                    className={`py-2.5 text-[10.5px] font-medium text-ink-600 ${
                       index === 3 ? 'pr-4 text-right' : 'pr-4'
                     } ${index === 2 ? 'hidden sm:table-cell' : ''}`}
                   >
@@ -851,7 +661,7 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
                 return (
                   <tr
                     key={entry.id}
-                    className={`border-b border-ink-800 ${current ? 'bg-ink-900/40' : ''}`}
+                    className={`border-b border-hairline ${current ? 'bg-ink-900/40' : ''}`}
                   >
                     <td className="py-2.5 pr-4 font-mono text-[12px] text-bone">
                       {entry.run_number}
@@ -871,7 +681,7 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
                     </td>
                     <td className="py-2.5 pr-0 text-right">
                       {current ? (
-                        <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-ink-600">
+                        <span className="text-[10px] font-medium text-ink-600">
                           open
                         </span>
                       ) : (
@@ -893,7 +703,7 @@ export function WorkflowPage({ workflowId }: { workflowId: string }) {
         </section>
       )}
 
-      <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-600">
+      <p className="px-1 text-[10.5px] text-ink-600">
         Last updated {formatWhen(workflow.updated_at)}
       </p>
     </div>

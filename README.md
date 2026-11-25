@@ -177,7 +177,7 @@ Every step writes rows to `agent_events` as it happens, and
 `GET /api/runs/{id}/events` streams them as SSE. The stream is a convenience, not the
 record: reconnecting with `Last-Event-ID` replays from the database, a client that falls
 behind is told to `resync` instead of being handed a gap, and the page refetches the run
-record on every terminal event. `GET /api/runs/{id}/export?format=md|json` produces a
+record on every terminal event. `GET /api/runs/{id}/export?format=md|json|docx|pdf|pptx|xlsx` produces a
 document — the JSON one includes the event log, so an export is auditable on its own.
 
 Two things are deliberately loud rather than silent:

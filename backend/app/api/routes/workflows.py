@@ -94,6 +94,15 @@ async def get_workflow(
     )
 
 
+@router.delete("/workflows/{workflow_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_workflow(
+    workflow_id: uuid.UUID, user: CurrentUser, session: DbSession
+) -> Response:
+    workflow = await service.get_workflow(session, user.id, workflow_id)
+    await service.delete_workflow(session, workflow)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.post(
     "/workflows/{workflow_id}/run",
     response_model=RunStartOut,
@@ -129,6 +138,7 @@ async def start_run(
         idempotency_key=idempotency_key.strip(),
         trigger=(payload.trigger if payload else "initial"),
         budget_overrides=(payload.budgets if payload else None),
+        request_text=(payload.message if payload else None),
         settings=settings,
     )
     if created:

@@ -67,24 +67,24 @@ export function RunProgress({
   const waiting = status === 'awaiting_approval'
 
   return (
-    <div className="mt-5">
+    <div className="mt-4">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <p className="font-mono text-[11px] text-ink-500">
+        <p className="text-[11px] text-ink-500">
           {total > 0 ? (
             <>
-              <span className="text-bone">
+              <span className="font-medium text-ink-200">
                 {finished} of {total}
               </span>{' '}
               steps
             </>
           ) : (
-            <span className="text-ink-400">{waiting ? 'parked' : 'starting'}</span>
+            <span className="text-ink-400">{waiting ? 'Parked' : 'Starting'}</span>
           )}
           {current !== null && !waiting && <span className="text-ink-600"> · {current}</span>}
           {waiting && <span className="text-ink-600"> · waiting for your decision</span>}
         </p>
         {elapsed !== null && (
-          <p className="font-mono text-[11px] text-ink-600" aria-label="elapsed">
+          <p className="text-[10.5px] tabular-nums text-ink-600" aria-label="elapsed">
             {formatElapsed(elapsed)}
           </p>
         )}
@@ -99,16 +99,18 @@ export function RunProgress({
         aria-valuetext={
           total > 0 ? `${finished} of ${total} planned steps finished` : 'planning has not finished'
         }
-        className="mt-2 h-1 w-full overflow-hidden bg-ink-800"
+        className="mt-2 h-1 w-full overflow-hidden rounded-full bg-white/[0.06]"
       >
         {total > 0 ? (
           <div
-            className={`h-full transition-[width] duration-300 ${failed ? 'bg-rust' : 'bg-bone'}`}
+            className={`h-full rounded-full transition-[width] duration-500 ease-out ${
+              failed ? 'bg-rust' : waiting ? 'bg-ochre' : 'bg-ember'
+            }`}
             style={{ width: `${percent}%` }}
           />
         ) : (
           // Nothing to measure yet: a bar that sat still would say the run is stuck.
-          <div className="bar-sweep h-full w-1/4 bg-ink-500" />
+          <div className="bar-sweep h-full w-1/4 rounded-full bg-ember/70" />
         )}
       </div>
     </div>

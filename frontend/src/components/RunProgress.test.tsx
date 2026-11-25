@@ -45,7 +45,7 @@ describe('RunProgress', () => {
     // No plan means no honest denominator: the value is absent, not zero.
     expect(bar.getAttribute('aria-valuenow')).toBeNull()
     expect(bar.getAttribute('aria-valuetext')).toBe('planning has not finished')
-    expect(screen.getByText('starting')).toBeTruthy()
+    expect(screen.getByText('Starting')).toBeTruthy()
   })
 
   it('counts against the plan, and names the step that is running', () => {

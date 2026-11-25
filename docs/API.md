@@ -79,6 +79,7 @@ different things to fix.
 | `POST` | `/api/workflows` | `{title, objective?, instructions?}` → 201 |
 | `GET` | `/api/workflows` | paginated, newest first |
 | `GET` | `/api/workflows/{id}` | includes recent runs |
+| `DELETE` | `/api/workflows/{id}` | 204; removes its runs, sources, and record. 409 while a run is active |
 | `POST` | `/api/workflows/{id}/run` | **requires `Idempotency-Key`**; 202 `{run, created}` |
 
 `objective` is optional, because a title is enough to start: left out (or blank), the
@@ -115,6 +116,19 @@ curl -s -X POST http://127.0.0.1:8000/api/workflows/$WF/run \
 The `Idempotency-Key` is not ceremony: a double-clicked Run button would otherwise spend
 the budget twice. Reusing a key returns the existing run with `created: false`.
 
+A follow-up turn in an existing conversation sends the message it answers:
+
+```bash
+curl -s -X POST http://127.0.0.1:8000/api/workflows/$WF/run \
+  -H "Idempotency-Key: $(uuidgen)" -H "Content-Type: application/json" \
+  -d '{"message": "What about queueing delay at the uplink?"}'
+```
+
+The workflow is the conversation and each run is one turn. `message` is stored on the run
+as `request_text` (the raw text the chat shows) and is composed with the previous answer
+into the objective the agents run — the earlier answer stays on its own run. A blank
+message is not a turn and is treated as an ordinary run of the workflow objective.
+
 ## Reading a run
 
 | Method | Path | Notes |
@@ -125,7 +139,7 @@ the budget twice. Reusing a key returns the existing run with `created: false`.
 | `GET` | `/api/runs/{id}/events` | SSE stream |
 | `POST` | `/api/runs/{id}/cancel` | 202; cancellation is cooperative |
 | `POST` | `/api/runs/{id}/approval` | 202; `{decision, note}` |
-| `GET` | `/api/runs/{id}/export?format=md\|json\|docx\|pdf\|xlsx` | a document, not a JSON view |
+| `GET` | `/api/runs/{id}/export?format=md\|json\|docx\|pdf\|pptx\|xlsx` | a document, not a JSON view |
 
 ### Export formats
 
@@ -135,11 +149,12 @@ the budget twice. Reusing a key returns the existing run with `created: false`.
 | `json` | `application/json` | the full record, events included |
 | `docx` | `…wordprocessingml.document` | the document as Word: real headings, tables, a footer |
 | `pdf` | `application/pdf` | the same document, A4, page-numbered, links live |
+| `pptx` | `…presentationml.presentation` | the answer and evidence as a widescreen deck |
 | `xlsx` | `…spreadsheetml.sheet` | the run as data: one sheet per table |
 
-All five are built from the same payload, so no format can quietly omit a section another
-one prints. Word and PDF share a single outline — a list of blocks rendered twice — for the
-same reason.
+All six are built from the same payload, so no format can quietly omit a section another
+one prints. Word, PDF, and PowerPoint share a single outline — a list of blocks rendered three
+ways — for the same reason.
 
 Two constraints worth knowing:
 

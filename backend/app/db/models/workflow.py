@@ -121,6 +121,11 @@ class WorkflowRun(Base):
     )
     plan_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
 
+    #: The follow-up the reader typed for this run. Null on an initial run, whose prompt
+    #: is the workflow objective; set on later runs so the conversation can show each
+    #: question separately instead of rewriting the workflow's original objective.
+    request_text: Mapped[str | None] = mapped_column(Text)
+
     final_output: Mapped[str | None] = mapped_column(Text)
 
     #: Findings still open when the run finished (plan 5.6). Written by the fact check and

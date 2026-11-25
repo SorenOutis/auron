@@ -131,6 +131,9 @@ class RunSummaryOut(BaseModel):
     created_at: datetime
     started_at: datetime | None
     completed_at: datetime | None
+    #: The follow-up typed for this run. Null on an initial run, where the workflow
+    #: objective is the prompt; the UI renders the two the same way.
+    request_text: str | None = None
     #: Set when a cancellation was *requested* (plan 11.3). The run may still finish
     #: normally, so this is reported separately from `status` rather than folded into it.
     cancel_requested_at: datetime | None = None
@@ -250,6 +253,18 @@ class RunStartRequest(BaseModel):
     #: A revision trigger belongs to Phase 5, where a run is created from reviewer notes.
     trigger: str = Field(default="initial", pattern="^(initial|rerun|retry)$")
     budgets: dict[str, int] | None = None
+    #: The next turn in an existing conversation. Omitted on the first run, where the
+    #: workflow objective is the request. The engine composes the prior turn into the
+    #: objective it hands to the agents, but this raw text is what the chat displays.
+    message: str | None = Field(default=None, max_length=8000)
+
+    @field_validator("message")
+    @classmethod
+    def _message_or_none(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        return value or None
 
 
 class CancelOut(BaseModel):

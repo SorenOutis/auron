@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 
+import { AuronMark } from '../../components/AuronMark'
 import { describeError, useAuth } from './AuthContext'
 
 const PIPELINE = [
-  { step: '01', name: 'Orchestrator', note: 'plans within a fixed graph and a hard budget' },
-  { step: '02', name: 'Research', note: 'retrieves sources through one allowlisted tool' },
-  { step: '03', name: 'Writer', note: 'cites only sources it was given, by id' },
+  { name: 'Orchestrator', note: 'plans inside a fixed graph and a hard budget' },
+  { name: 'Research', note: 'retrieves sources through one allowlisted tool' },
+  { name: 'Writer', note: 'cites only the sources it was given, by id' },
 ]
 
 export function LoginPage() {
@@ -30,50 +31,68 @@ export function LoginPage() {
   }
 
   return (
-    <main className="min-h-full">
-      <div className="mx-auto grid min-h-screen max-w-5xl grid-cols-1 gap-y-12 px-6 py-10 lg:grid-cols-[1fr_340px] lg:gap-x-14 lg:py-16">
-        {/* Left: what this is. Deliberately not a marketing hero — three lines about
-            how the system actually behaves, because that is what the tool is. */}
-        <section className="flex flex-col">
-          <div>
-            <div className="flex items-baseline gap-4">
-              <span className="font-serif text-[26px] leading-none tracking-tight text-bone">
-                Auron
-              </span>
-              <span className="label-micro">multi-agent workflow platform</span>
-            </div>
+    <main className="relative min-h-full overflow-hidden">
+      <div
+        className="pointer-events-none absolute -right-40 -top-52 size-[560px] rounded-full bg-ember/[0.07] blur-[110px]"
+        aria-hidden="true"
+      />
+      <div
+        className="pointer-events-none absolute -bottom-64 -left-40 size-[520px] rounded-full bg-[#8b9dab]/[0.04] blur-[110px]"
+        aria-hidden="true"
+      />
 
-            <h1 className="mt-10 max-w-lg font-serif text-[34px] leading-[1.15] text-bone">
-              A research task, worked through by a team of agents you can watch.
-            </h1>
-            <p className="mt-4 max-w-md text-[13px] leading-relaxed text-ink-400">
-              Each step is attributed to the model that produced it. Provider fallback is
-              never silent, and a workflow that runs out of budget stops instead of
-              improvising.
-            </p>
+      <div className="relative mx-auto grid min-h-screen max-w-6xl grid-cols-1 items-center gap-y-12 px-6 py-12 lg:grid-cols-[1fr_400px] lg:gap-x-20 lg:py-16">
+        <section className="flex flex-col">
+          <div className="flex items-center gap-3">
+            <AuronMark size="lg" />
+            <div>
+              <p className="text-[17px] font-semibold leading-none tracking-[-0.02em] text-bone">
+                Auron
+              </p>
+              <p className="mt-1.5 text-[11px] text-ink-600">Multi-agent workspace</p>
+            </div>
           </div>
 
-          <ol className="mt-16 hidden max-w-md lg:block">
-            {PIPELINE.map((item) => (
+          <h1 className="mt-10 max-w-[15ch] text-[40px] font-semibold leading-[1.06] tracking-[-0.04em] text-bone sm:text-[52px]">
+            A research task, worked through by a team you can watch.
+          </h1>
+          <p className="mt-5 max-w-[46ch] text-[15px] leading-[1.65] text-ink-400">
+            Every step is attributed to the model that produced it. Provider fallback is
+            never silent, and a workflow that runs out of budget stops instead of
+            improvising.
+          </p>
+
+          <ol className="mt-12 hidden max-w-md gap-3 lg:grid">
+            {PIPELINE.map((item, index) => (
               <li
-                key={item.step}
-                className="grid grid-cols-[2.5rem_7rem_1fr] items-baseline gap-4 border-t border-ink-800 py-3 last:border-b"
+                key={item.name}
+                className="flex items-start gap-3 rounded-[14px] border border-hairline bg-white/[0.025] px-4 py-3"
               >
-                <span className="font-mono text-[11px] text-ink-600">{item.step}</span>
-                <span className="font-mono text-[12px] text-ink-300">{item.name}</span>
-                <span className="text-[12px] text-ink-500">{item.note}</span>
+                <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-white/[0.055] font-mono text-[10px] text-ink-400">
+                  {index + 1}
+                </span>
+                <span>
+                  <span className="block text-[12.5px] font-medium text-ink-200">
+                    {item.name}
+                  </span>
+                  <span className="mt-0.5 block text-[11.5px] leading-relaxed text-ink-500">
+                    {item.note}
+                  </span>
+                </span>
               </li>
             ))}
           </ol>
         </section>
 
-        {/* Right: sign in. A rule, not a card. */}
-        <section className="lg:border-l lg:border-ink-800 lg:pl-14">
-          <h2 className="label-micro">Sign in</h2>
+        <section className="rounded-[24px] border border-hairline bg-white/[0.035] p-6 shadow-float backdrop-blur-xl sm:p-8">
+          <h2 className="text-[20px] font-semibold tracking-[-0.02em] text-bone">Sign in</h2>
+          <p className="mt-1.5 text-[12px] leading-relaxed text-ink-500">
+            Continue to your workspace.
+          </p>
 
-          <form onSubmit={handleSubmit} className="mt-6 space-y-6">
+          <form onSubmit={handleSubmit} className="mt-7 space-y-5">
             <div>
-              <label htmlFor="email" className="label-micro">
+              <label htmlFor="email" className="block text-[11px] font-medium text-ink-400">
                 Email
               </label>
               <input
@@ -83,12 +102,12 @@ export function LoginPage() {
                 required
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
-                className="field mt-2"
+                className="field mt-1.5"
               />
             </div>
 
             <div>
-              <label htmlFor="password" className="label-micro">
+              <label htmlFor="password" className="block text-[11px] font-medium text-ink-400">
                 Password
               </label>
               <input
@@ -98,25 +117,29 @@ export function LoginPage() {
                 required
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
-                className="field mt-2"
+                className="field mt-1.5"
               />
             </div>
 
             {error !== null && (
               <p
                 role="alert"
-                className="border-l-2 border-rust bg-rust/5 py-1.5 pl-3 text-[12px] text-rust"
+                className="rounded-xl border border-rust/20 bg-rust/[0.07] px-3 py-2 text-[12px] leading-relaxed text-rust"
               >
                 {error}
               </p>
             )}
 
-            <button type="submit" disabled={submitting} className="btn btn-primary w-full justify-center">
+            <button
+              type="submit"
+              disabled={submitting}
+              className="btn btn-primary h-11 w-full justify-center text-[13.5px] sm:h-10"
+            >
               {submitting ? 'Signing in…' : 'Sign in'}
             </button>
           </form>
 
-          <p className="mt-8 border-t border-ink-800 pt-4 text-[11px] leading-relaxed text-ink-600">
+          <p className="mt-7 border-t border-hairline pt-4 text-[11px] leading-relaxed text-ink-600">
             Single-user deployment. There is no registration endpoint, and no account can be
             created from this screen.
           </p>
