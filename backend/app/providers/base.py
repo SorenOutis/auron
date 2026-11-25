@@ -22,6 +22,8 @@ from typing import Literal, Protocol, TypedDict, runtime_checkable
 import httpx
 from pydantic import BaseModel
 
+from app.core.redaction import redact_text
+
 ProviderType = Literal["openai", "ollama"]
 FallbackPolicy = Literal["disabled", "connection_only", "retryable"]
 
@@ -34,15 +36,33 @@ class ErrorClass(StrEnum):
     QUOTA = "quota"
     SCHEMA_VALIDATION = "schema_validation"
     CONTENT_FILTER = "content_filter"
+    PROMPT_TOO_LONG = "prompt_too_long"
     UNKNOWN = "unknown"
 
 
 #: Classes that always justify a provider switch under any enabled policy.
-_FALLBACK_ALWAYS = frozenset({ErrorClass.CONNECTION})
+#:
+#: `prompt_too_long` is one of them: repeating the call cannot shrink the prompt, but a
+#: different provider may have a window wide enough to accept it.
+_FALLBACK_ALWAYS = frozenset({ErrorClass.CONNECTION, ErrorClass.PROMPT_TOO_LONG})
 #: Classes that justify a switch only when the user opted into the "retryable" policy.
 _FALLBACK_RETRYABLE = frozenset({ErrorClass.RATE_LIMIT, ErrorClass.QUOTA, ErrorClass.UNKNOWN})
-#: Classes worth retrying on the *same* provider before giving up on it.
+#: Classes worth retrying on the *same* provider before giving up on it. A prompt that did
+#: not fit will not fit on the second attempt either, so `prompt_too_long` is absent.
 _RETRYABLE = frozenset({ErrorClass.CONNECTION, ErrorClass.RATE_LIMIT, ErrorClass.UNKNOWN})
+
+#: How much of the upstream body follows the error message. A gateway's own sentence is
+#: usually the only explanation in the record; keeping a few hundred characters means the
+#: reason survives instead of ending at "Prompt too lo…".
+_DETAIL_IN_MESSAGE_LIMIT = 400
+
+
+def _one_line(text: str, limit: int = _DETAIL_IN_MESSAGE_LIMIT) -> str:
+    """Flatten an upstream body to a single line, capped at `limit` characters."""
+    collapsed = " ".join(text.split())
+    if len(collapsed) <= limit:
+        return collapsed
+    return collapsed[: limit - 3].rstrip() + "..."
 
 
 class Message(TypedDict):
@@ -127,11 +147,31 @@ class ProviderError(Exception):
         parts = [f"{self.error_class.value}: {self.message}"]
         if self.status_code is not None:
             parts.append(f"(status {self.status_code})")
+        if self.detail:
+            # The upstream body is usually the only sentence that says *why*. Without it a
+            # gateway's "Prompt too long (max 6000 characters)" 502 is recorded as a bare
+            # connection failure and sends the reader looking at the wrong thing.
+            parts.append(f"- {_one_line(redact_text(self.detail))}")
         return " ".join(parts)
 
 
 _QUOTA_HINTS = ("insufficient_quota", "insufficient credit", "billing", "exceeded your quota")
 _CONTENT_HINTS = ("content_filter", "content management policy", "safety system")
+#: A request that does not fit is not an outage, even when the gateway dresses it as a 502.
+#: Retrying it spends the same tokens to learn the same fact.
+_PROMPT_LIMIT_HINTS = (
+    "prompt too long",
+    "prompt is too long",
+    "context length",
+    "context_length",
+    "context window",
+    "maximum context",
+    "too many tokens",
+    "input is too long",
+    "request too large",
+    "request is too large",
+    "string too long",
+)
 
 
 def classify_http_error(
@@ -145,6 +185,8 @@ def classify_http_error(
 
     if any(hint in lowered for hint in _CONTENT_HINTS):
         error_class = ErrorClass.CONTENT_FILTER
+    elif any(hint in lowered for hint in _PROMPT_LIMIT_HINTS):
+        error_class = ErrorClass.PROMPT_TOO_LONG
     elif any(hint in lowered for hint in _QUOTA_HINTS) or status_code == 402:
         error_class = ErrorClass.QUOTA
     elif status_code in (401, 403):
@@ -158,9 +200,14 @@ def classify_http_error(
     else:
         error_class = ErrorClass.UNKNOWN
 
+    message = (
+        "the provider rejected the prompt as too long"
+        if error_class is ErrorClass.PROMPT_TOO_LONG
+        else f"provider returned HTTP {status_code}"
+    )
     return ProviderError(
         error_class,
-        f"provider returned HTTP {status_code}",
+        message,
         status_code=status_code,
         provider_type=provider_type,
         detail=(body or "")[:500],

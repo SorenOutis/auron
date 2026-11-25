@@ -92,6 +92,7 @@ class**, not the HTTP status:
 | Error class | Falls back |
 |---|---|
 | `connection`, `timeout`, `rate_limit`, `quota`, `server` | yes (policy-dependent) |
+| `prompt_too_long` | yes (always), and never retried on the same provider — a second attempt sends the same oversized prompt |
 | `auth`, `invalid_config` | no |
 | `schema_validation`, `content_filter` | no |
 

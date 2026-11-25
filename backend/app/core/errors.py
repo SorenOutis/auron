@@ -40,6 +40,7 @@ class ErrorCode(StrEnum):
     PROVIDER_INVALID_CONFIG = "provider_invalid_config"
     PROVIDER_RATE_LIMIT = "provider_rate_limit"
     PROVIDER_QUOTA = "provider_quota"
+    PROVIDER_PROMPT_TOO_LONG = "provider_prompt_too_long"
     SCHEMA_VALIDATION = "schema_validation"
     CONTENT_FILTER = "content_filter"
 

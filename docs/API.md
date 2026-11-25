@@ -23,7 +23,8 @@ resource (`not_found`, `conflict`, `validation_error`), lifecycle (`workflow_not
 `budget_exceeded`, `step_budget_exceeded`, `timeout`, `interrupted`, `reviewer_rejected`,
 `human_rejected`, `approval_not_pending`, `cancelled`, `spend_cap_reached`), providers
 (`provider_connection`, `provider_auth`, `provider_rate_limit`, `provider_quota`,
-`schema_validation`, `content_filter`), and tools (`search_unavailable`).
+`provider_prompt_too_long`, `schema_validation`, `content_filter`), and tools
+(`search_unavailable`).
 
 Deployments do not leak internals: an unexpected exception returns `internal_error` with no
 traceback, and API keys are redacted from logs by structure, not by substring.
