@@ -4,7 +4,7 @@ function Marker({ status }: { status: Status }) {
   if (status === 'idle') {
     return (
       <span
-        className="absolute -left-[24px] top-[6px] size-[7px] rounded-full border border-ink-600 bg-ink-950"
+        className="absolute -left-[4px] top-[6px] size-[7px] rounded-full border border-ink-600 bg-ink-950"
         aria-hidden="true"
       />
     )
@@ -18,7 +18,10 @@ function Marker({ status }: { status: Status }) {
           ? 'bg-ochre'
           : 'bg-moss'
   return (
-    <span className={`absolute -left-[24px] top-[6px] size-[7px] rounded-full ${fill}`} aria-hidden="true" />
+    <span
+      className={`absolute -left-[4px] top-[6px] size-[7px] rounded-full transition-colors duration-300 ${fill}`}
+      aria-hidden="true"
+    />
   )
 }
 

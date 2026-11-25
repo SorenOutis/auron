@@ -243,6 +243,34 @@ body {
   animation: auron-breathe 1.7s ease-in-out infinite;
 }
 
+/* A step that is running: the dot stays solid and a ring breathes out from it. The
+   ring is a transform/opacity animation, so a marker can pulse without repainting the
+   rail or the row around it. */
+@keyframes auron-ping {
+  0% {
+    opacity: 0.9;
+    transform: scale(0.8);
+  }
+  70%,
+  100% {
+    opacity: 0;
+    transform: scale(2.2);
+  }
+}
+
+.rail .marker-live {
+  animation: none;
+}
+
+.rail .marker-live::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border: 1px solid rgba(232, 114, 76, 0.85);
+  border-radius: 9999px;
+  animation: auron-ping 1.9s cubic-bezier(0.2, 0.7, 0.3, 1) infinite;
+}
+
 @keyframes auron-typing {
   0%,
   80%,
@@ -266,6 +294,11 @@ body {
   .typing-dot,
   .turn-in {
     animation: none;
+  }
+
+  /* Without motion the ring would be a second, unexplained dot on the rail. */
+  .rail .marker-live::after {
+    content: none;
   }
 }
 
