@@ -22,6 +22,7 @@ from app.core.settings import Settings, get_settings
 from app.db.models import User
 from app.db.session import get_session
 from app.main import create_app
+from app.providers.cooldown import COOLDOWNS
 
 
 async def _database_reachable() -> bool:
@@ -34,6 +35,14 @@ async def _database_reachable() -> bool:
         return False
     finally:
         await engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def fresh_provider_cooldowns():
+    """A cooldown is process state, so no test may inherit an outage from another."""
+    COOLDOWNS.clear()
+    yield
+    COOLDOWNS.clear()
 
 
 @pytest.fixture

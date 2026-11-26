@@ -294,6 +294,11 @@ def _describe(exc: Exception) -> str:
 def _switch_reason(switch: ProviderSwitch | None) -> str | None:
     if switch is None:
         return None
+    if switch.skipped:
+        return (
+            f"{switch.from_provider} was skipped while its endpoint cooled down after "
+            f"{switch.reason.value}; {switch.to_provider} answered"
+        )
     return (
         f"{switch.from_provider} failed with {switch.reason.value} after "
         f"{switch.attempts} attempt(s); {switch.to_provider} answered"

@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable
 import pytest
 
 from app.providers.base import ErrorClass, ProviderError
+from app.providers.cooldown import ProviderCooldown
 from app.providers.fake import FakeProvider
 from app.providers.resolver import ProviderResolver, ProviderSwitch
 
@@ -23,6 +24,9 @@ def build(
     max_retries: int = 2,
     on_switch: Callable[[ProviderSwitch], None] | None = None,
     sleep: Callable[[float], Awaitable[None]] = _no_sleep,
+    primary_host: str | None = None,
+    fallback_host: str | None = None,
+    cooldowns: ProviderCooldown | None = None,
 ) -> ProviderResolver:
     return ProviderResolver(
         primary=primary,
@@ -32,6 +36,9 @@ def build(
         backoff_base=0.0,
         on_switch=on_switch,
         sleep=sleep,
+        primary_host=primary_host,
+        fallback_host=fallback_host,
+        cooldowns=cooldowns,
     )
 
 
@@ -239,3 +246,115 @@ async def test_schema_is_forwarded_to_the_fallback():
     await build(primary, fallback, max_retries=0).complete(MESSAGES, schema=Out)
 
     assert fallback.calls[0]["schema"] == "Out"
+
+
+async def test_a_primary_that_just_failed_is_skipped_on_the_next_call():
+    """The second step of a run should not buy the same outage again."""
+    cooling = ProviderCooldown()
+    primary = FakeProvider(fail_with=ErrorClass.CONNECTION, fail_times=10, model_name="p")
+    fallback = FakeProvider(responses=["first", "second"], model_name="f")
+    resolver = build(
+        primary,
+        fallback,
+        max_retries=0,
+        primary_host="primary.example",
+        fallback_host="fallback.example",
+        cooldowns=cooling,
+    )
+
+    first, first_switch = await resolver.complete(MESSAGES)
+    second, second_switch = await resolver.complete(MESSAGES)
+
+    assert (first.text, second.text) == ("first", "second")
+    assert len(primary.calls) == 1
+    assert first_switch is not None and first_switch.skipped is False
+    assert second_switch is not None and second_switch.skipped is True
+    assert second_switch.attempts == 0
+    assert second_switch.as_metadata()["skipped"] is True
+    assert "cooling down" in second_switch.primary_error
+
+
+async def test_a_cooling_fallback_is_still_the_last_resort():
+    """The backup is never skipped: without it the run fails, and its call buys the record.
+
+    A cooling backup does mean the primary is tried again rather than skipped, because
+    skipping it towards a host that is also down would fail the step for no gain.
+    """
+    cooling = ProviderCooldown()
+    primary = FakeProvider(fail_with=ErrorClass.CONNECTION, fail_times=10, model_name="p")
+    fallback = FakeProvider(fail_with=ErrorClass.CONNECTION, fail_times=10, model_name="f")
+    resolver = build(
+        primary,
+        fallback,
+        max_retries=0,
+        primary_host="primary.example",
+        fallback_host="fallback.example",
+        cooldowns=cooling,
+    )
+
+    with pytest.raises(ProviderError):
+        await resolver.complete(MESSAGES)
+    with pytest.raises(ProviderError) as excinfo:
+        await resolver.complete(MESSAGES)
+
+    assert len(primary.calls) == 2
+    assert len(fallback.calls) == 2
+    assert excinfo.value.fallback_attempted is True
+
+
+async def test_the_policy_still_decides_whether_the_primary_is_skipped():
+    """Skipping is a shortcut through a switch the policy already allows, never past it."""
+    cooling = ProviderCooldown()
+    cooling.record("primary.example", ErrorClass.RATE_LIMIT)
+    hosts = {"primary_host": "primary.example", "fallback_host": "fallback.example"}
+
+    conservative, _ = await build(
+        FakeProvider(responses=["from primary"], model_name="p"),
+        FakeProvider(responses=["from fallback"], model_name="f"),
+        policy="connection_only",
+        cooldowns=cooling,
+        **hosts,
+    ).complete(MESSAGES)
+    assert conservative.text == "from primary"
+
+    # Answering cleared the host; the next outage has to be earned again.
+    cooling.record("primary.example", ErrorClass.RATE_LIMIT)
+    opted_in, switch = await build(
+        FakeProvider(responses=["from primary"], model_name="p"),
+        FakeProvider(responses=["from fallback"], model_name="f"),
+        policy="retryable",
+        cooldowns=cooling,
+        **hosts,
+    ).complete(MESSAGES)
+    assert opted_in.text == "from fallback"
+    assert switch is not None and switch.skipped is True
+
+
+async def test_a_prompt_that_was_too_long_does_not_sideline_the_host():
+    cooling = ProviderCooldown()
+    primary = FakeProvider(
+        fail_with=ErrorClass.PROMPT_TOO_LONG, fail_times=1, responses=["ok"], model_name="p"
+    )
+
+    with pytest.raises(ProviderError):
+        await build(
+            primary,
+            max_retries=0,
+            primary_host="primary.example",
+            cooldowns=cooling,
+        ).complete(MESSAGES)
+
+    assert cooling.reason("primary.example") is None
+
+
+async def test_a_step_that_succeeds_releases_its_host():
+    """A transient outage that cleared must not keep steering traffic away."""
+    cooling = ProviderCooldown()
+    cooling.record("primary.example", ErrorClass.CONNECTION)
+    primary = FakeProvider(responses=["ok"], model_name="p")
+
+    await build(
+        primary, max_retries=0, primary_host="primary.example", cooldowns=cooling
+    ).complete(MESSAGES)
+
+    assert cooling.reason("primary.example") is None

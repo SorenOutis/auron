@@ -101,6 +101,19 @@ valid JSON for a schema, because every agent downstream of the orchestrator depe
 When the resolver switches, the run records `fallback_used` and emits `provider.switched`;
 a fallback is never silent.
 
+Two rules keep the fallback worth paying for:
+
+- **A fallback is chosen on a different host when one exists.** Selection compares
+  `base_url` hosts, because two provider rows behind one aggregator are one route: the pool
+  that just answered 502 for the primary answers it for the backup a second later. An
+  explicit choice still wins when it is genuinely independent, and is still used when it is
+  the only eligible one.
+- **A host that just failed is skipped for a few minutes** (`providers/cooldown.py`, keyed by
+  host, `connection` for 120 s, `rate_limit` 60 s, `unknown` 90 s, `quota` 600 s). A step
+  never buys the same outage twice. The memory is per worker and in-process — no table, no
+  migration — and it only ever short-circuits a switch the policy already allows: with
+  `fallback_policy=disabled`, or when no fallback is eligible, the primary is tried anyway.
+
 Two facts are recorded separately, because they are different facts:
 
 - `workflow_steps.fallback_triggered` — the engine asked the fallback for this step. Set on

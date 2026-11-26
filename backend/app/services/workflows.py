@@ -33,6 +33,7 @@ from app.db.models import (
     WorkflowStep,
 )
 from app.db.session import get_sessionmaker
+from app.providers.cooldown import COOLDOWNS, host_of
 from app.providers.resolver import ProviderResolver
 from app.search import SearchError
 from app.search.base import SearchProvider
@@ -486,22 +487,39 @@ async def select_provider_configs(
             status_code=409,
         )
 
-    fallback: ProviderConfig | None = None
-    if workflow.fallback_provider_id:
-        explicit = by_id.get(workflow.fallback_provider_id)
-        if explicit is not None and explicit.id != primary.id and fallback_eligible(explicit):
-            fallback = explicit
-    if fallback is None:
-        fallback = next(
-            (
-                config
-                for config in candidates
-                if config.id != primary.id and fallback_eligible(config)
-            ),
-            None,
-        )
+    eligible = [
+        config
+        for config in candidates
+        if config.id != primary.id and fallback_eligible(config)
+    ]
+    explicit = by_id.get(workflow.fallback_provider_id) if workflow.fallback_provider_id else None
+    return primary, _pick_fallback(eligible, explicit, primary)
 
-    return primary, fallback
+
+def _pick_fallback(
+    eligible: list[ProviderConfig],
+    explicit: ProviderConfig | None,
+    primary: ProviderConfig,
+) -> ProviderConfig | None:
+    """Prefer a fallback that reaches a different host than the primary.
+
+    Two provider rows behind one aggregator are one route: the pool that just answered 502
+    for the primary answers 502 for the backup one second later, which is how a run spends
+    its whole retry budget discovering a single outage. The explicit choice still wins when
+    it is genuinely independent, and is still used when nothing else is eligible.
+    """
+    primary_host = host_of(primary.base_url)
+    independent = [config for config in eligible if host_of(config.base_url) != primary_host]
+
+    if explicit is not None:
+        wanted = next((config for config in independent if config.id == explicit.id), None)
+        if wanted is not None:
+            return wanted
+    if independent:
+        return independent[0]
+    if explicit is not None and any(config.id == explicit.id for config in eligible):
+        return explicit
+    return eligible[0] if eligible else None
 
 
 def build_resolver(
@@ -510,13 +528,18 @@ def build_resolver(
     """One retry budget, not two: the engine's step loop owns retries (see engine).
 
     The resolver is given zero internal retries so `max_step_retries` is the total number
-    of attempts rather than a multiplier applied on top of provider-level retries.
+    of attempts rather than a multiplier applied on top of provider-level retries. It is
+    given the process-wide cooldown memory instead, so a step that already failed does not
+    have to fail the same way again for the next one to learn.
     """
     return ProviderResolver(
         primary=runtime.make_provider(primary, settings),
         fallback=runtime.make_provider(fallback, settings) if fallback is not None else None,
         policy=settings.fallback_policy,
         max_retries=0,
+        primary_host=host_of(primary.base_url),
+        fallback_host=host_of(fallback.base_url) if fallback is not None else None,
+        cooldowns=COOLDOWNS,
     )
 
 
