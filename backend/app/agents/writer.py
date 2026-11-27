@@ -13,6 +13,7 @@ from app.agents.common import (
     AgentResult,
     audit_citations,
     complete_structured,
+    normalise_citation_markers,
     wrap_sources,
 )
 from app.providers.base import Message
@@ -122,6 +123,10 @@ async def write_draft(
     )
     output = result.output
     assert isinstance(output, WriterOutput)
+
+    # Full-width brackets (`【S1】`) are a citation to a reader and invisible to the audit,
+    # so the draft is fixed where it is produced rather than warned about afterwards.
+    output.markdown = normalise_citation_markers(output.markdown)
 
     known_ids = [source.source_id for source in sources if source.source_id]
     report = audit_citations(output.markdown, known_ids)

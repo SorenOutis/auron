@@ -53,6 +53,11 @@ _INJECTION_PATTERNS: tuple[re.Pattern[str], ...] = (
 
 _CITATION_PATTERN = re.compile(r"\[(S\d{1,3})\]")
 
+#: The same marker, wrapped in the full-width brackets some models emit (`【S1】`, `［S2］`).
+#: A reader sees a citation; the audit and the UI both search for `[S1]`, so the draft is
+#: normalised rather than the pattern being widened: the delivered text has to match too.
+_WIDE_CITATION_PATTERN = re.compile(r"[【［]\s*(S\d{1,3})\s*[】］]")
+
 
 class AgentError(Exception):
     """A failed agent step with a stable error code the run record can carry."""
@@ -148,6 +153,11 @@ def screen_for_injection(sources: Sequence[SearchResult]) -> list[str]:
     return warnings
 
 
+def normalise_citation_markers(markdown: str) -> str:
+    """Rewrite full-width citation brackets to the ASCII form everything else reads."""
+    return _WIDE_CITATION_PATTERN.sub(r"[\1]", markdown)
+
+
 def extract_citations(markdown: str) -> list[str]:
     """Every `[Sn]` marker, deduplicated, in first-appearance order."""
     seen: dict[str, None] = {}
@@ -178,19 +188,28 @@ def parse_json_object(text: str) -> Any:
     treating the reply as strict JSON fails for reasons unrelated to the task. This
     finds the outermost object without inventing or repairing any fields — coercion is
     what the plan forbids, not parsing.
+
+    A literal newline inside a string is read rather than rejected (`strict=False`):
+    models write a multi-line `notes` field as a real line break, which is invalid JSON
+    and a perfect object otherwise. Refusing it costs a repair round trip and, for the
+    orchestrator, the whole plan.
     """
     candidate = text.strip()
     if candidate.startswith("```"):
         candidate = re.sub(r"^```(?:json)?\s*", "", candidate)
         candidate = re.sub(r"\s*```$", "", candidate)
-    try:
-        return json.loads(candidate)
-    except json.JSONDecodeError:
-        start = candidate.find("{")
-        end = candidate.rfind("}")
-        if start == -1 or end <= start:
-            raise
-        return json.loads(candidate[start : end + 1])
+    error: json.JSONDecodeError | None = None
+    for strict in (True, False):
+        try:
+            return json.loads(candidate, strict=strict)
+        except json.JSONDecodeError as exc:
+            error = exc
+    start = candidate.find("{")
+    end = candidate.rfind("}")
+    if start == -1 or end <= start:
+        assert error is not None  # both attempts failed, so there is one to re-raise
+        raise error
+    return json.loads(candidate[start : end + 1], strict=False)
 
 
 def _validation_summary(exc: ValidationError) -> str:

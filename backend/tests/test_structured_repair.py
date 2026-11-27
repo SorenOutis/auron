@@ -149,6 +149,13 @@ def test_preamble_before_json_is_tolerated():
     assert parse_json_object('Sure! Here it is:\n{"a": 1}') == {"a": 1}
 
 
+def test_a_literal_newline_inside_a_string_is_read_not_rejected():
+    """Models write a multi-line notes field as a real break, and it is still an object."""
+    reply = '{"objective_restated": "x", "notes": "line one\nline two"}'
+
+    assert parse_json_object(reply)["notes"] == "line one\nline two"
+
+
 def test_genuinely_broken_json_still_raises():
     with pytest.raises(ValueError):
         parse_json_object("no braces here at all")
