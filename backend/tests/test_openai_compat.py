@@ -175,6 +175,53 @@ async def test_malformed_payload_is_invalid_config():
     assert excinfo.value.error_class is ErrorClass.INVALID_CONFIG
 
 
+class Report(BaseModel):
+    title: str
+
+
+async def test_an_endpoint_that_rejects_response_format_is_asked_again_without_it():
+    bodies: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        bodies.append(body)
+        if "response_format" in body:
+            return httpx.Response(
+                400,
+                json={
+                    "error": {
+                        "message": (
+                            "Expected the 'name' of a(n) 'json_schema' 'response_format' "
+                            "to be non-empty."
+                        )
+                    }
+                },
+            )
+        return chat_response('{"title": "t"}')
+
+    provider = build(handler)
+    response = await provider.complete([{"role": "user", "content": "hi"}], schema=Report)
+
+    assert [("response_format" in body) for body in bodies] == [True, False]
+    assert response.text == '{"title": "t"}'
+
+    # The endpoint said no once; later calls must not pay a round trip to hear it again.
+    await provider.complete([{"role": "user", "content": "hi"}], schema=Report)
+
+    assert len(bodies) == 3
+    assert "response_format" not in bodies[2]
+
+
+async def test_a_400_that_is_not_about_response_format_still_fails():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, json={"error": {"message": "unknown model gpt-x"}})
+
+    with pytest.raises(ProviderError) as excinfo:
+        await build(handler).complete([{"role": "user", "content": "hi"}], schema=Report)
+
+    assert excinfo.value.error_class is ErrorClass.INVALID_CONFIG
+
+
 async def test_list_models_returns_ids():
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/v1/models"
