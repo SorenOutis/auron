@@ -423,6 +423,14 @@ class WorkflowApproval(Base):
     note: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default=text("''"))
     #: The round the human was looking at when they decided.
     round: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    #: SHA-256 of the draft markdown presented for approval (Phase 3 Echo integration).
+    draft_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    #: Structured preview metadata (diff stats, excerpt) captured at approval time.
+    draft_preview: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    #: SHA-256 the client said it was looking at when it decided. A mismatch means the
+    #: page was stale, and the decision is refused rather than recorded against a draft
+    #: the person never saw.
+    revision_draft_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

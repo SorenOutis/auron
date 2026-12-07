@@ -434,6 +434,7 @@ describe('DashboardPage', () => {
         'r1',
         'revise',
         'Name the source you could not cite.',
+        null,
       )
     })
   })

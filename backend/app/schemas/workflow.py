@@ -172,6 +172,10 @@ class ApprovalOut(BaseModel):
     note: str
     round: int
     created_at: datetime
+    #: SHA-256 of the draft markdown at the time approval was requested.
+    draft_hash: str | None = None
+    #: Size and excerpt of the draft, captured when the approval was requested.
+    draft_preview: dict[str, Any] | None = None
 
 
 class ApprovalIn(BaseModel):
@@ -179,6 +183,8 @@ class ApprovalIn(BaseModel):
 
     decision: Literal["approve", "revise", "reject"]
     note: str = Field(default="", max_length=4000)
+    #: Optional: SHA-256 of the draft the client is approving, for revision rebase safety.
+    revision_draft_hash: str | None = Field(default=None, max_length=128)
 
 
 class ApprovalResultOut(BaseModel):
@@ -203,6 +209,12 @@ class RunDetailOut(RunSummaryOut):
     #: What a reviewer looking at the parked draft would be deciding on, so the page can
     #: show it without a second request.
     awaiting_approval: bool = False
+    #: SHA-256 of the current draft markdown, set when the run is paused for approval.
+    draft_hash: str | None = None
+    #: Size and excerpt of the parked draft, so the approval card can show what the hash
+    #: names without fetching the deliverable twice.
+    draft_preview: dict[str, Any] | None = None
+
     #: Run-level warnings plus every step's, deduplicated. Engine warnings (a skipped
     #: branch, a refused extra revision) belong to no step, so the client cannot assemble
     #: this list without the server's help.

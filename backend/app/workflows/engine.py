@@ -91,6 +91,48 @@ def planned_nodes(plan: Plan) -> list[str]:
         nodes.append("review")
     return nodes
 
+
+def mask_plan(plan: Plan) -> tuple[Plan, list[str]]:
+    """Turn off branches this run may not execute, and say which and why.
+
+    Two different refusals share this shape: a branch outside the run's action policy is a
+    policy decision, while one this build cannot execute is a version limit. Both are
+    flattened before the graph routes on them (plan 5.1) — a boolean branch is the only
+    influence a plan has, so a masked branch must not be able to route anyway.
+    """
+    updates: dict[str, bool] = {}
+    unpermitted: list[str] = []
+    unimplemented: list[str] = []
+    for node in PLANNABLE_NODES:
+        flag = f"include_{node}"
+        if not getattr(plan, flag):
+            continue
+        if node not in plan.allowed_actions:
+            updates[flag] = False
+            unpermitted.append(node)
+        elif node not in IMPLEMENTED_NODES:
+            updates[flag] = False
+            unimplemented.append(node)
+
+    warnings: list[str] = []
+    if unpermitted:
+        warnings.append(
+            "the plan selected "
+            + ", ".join(unpermitted)
+            + ", which the run's action policy does not allow; skipped"
+        )
+    if unimplemented:
+        warnings.append(
+            "the plan selected "
+            + ", ".join(unimplemented)
+            + ", which this build does not implement yet; skipped"
+        )
+
+    if not updates:
+        return plan, []
+    return plan.model_copy(update=updates), warnings
+
+
 _AGENT_VERSIONS: dict[str, str] = {
     "orchestrator": orchestrator.VERSION,
     "researcher": researcher.VERSION,
@@ -355,7 +397,21 @@ class WorkflowEngine:
         """Park the run, then leave the graph without finishing it."""
         merged: GraphState = {**state}
         merged.update(updates)  # type: ignore[typeddict-item]
+
+        # Pin the draft the person is being asked to sign off on. The hash is the
+        # artifact: it names the exact bytes a decision applies to, while the preview is
+        # only there to show those bytes on the page without a second request.
+        draft_markdown: str = merged.get("draft", "")
+        draft_hash = hashlib.sha256(draft_markdown.encode("utf-8")).hexdigest()
+
         self.run.checkpoint_json = self._checkpoint(merged)
+        self.run.checkpoint_json["draft_hash"] = draft_hash
+        self.run.checkpoint_json["draft_preview"] = {
+            "characters": len(draft_markdown),
+            "words": len(draft_markdown.split()),
+            "excerpt": draft_markdown[:400],
+            "round": merged.get("round", 0),
+        }
 
         # The status and the event that explains it are committed together. Written as two
         # transactions, a client polling the run could see `awaiting_approval` and find no
@@ -594,7 +650,7 @@ class WorkflowEngine:
 
         plan = result.output
         assert isinstance(plan, Plan)
-        plan, masking_warnings = self._mask_plan(plan)
+        plan, masking_warnings = mask_plan(plan)
         self.plan = plan
         self.run.plan_json = plan.model_dump()
         self.warnings = [*self.warnings, *masking_warnings]
@@ -1057,30 +1113,6 @@ class WorkflowEngine:
             },
         )
         raise EngineError(code, message)
-
-    def _mask_plan(self, plan: Plan) -> tuple[Plan, list[str]]:
-        """Turn off optional branches this build cannot execute.
-
-        The plan schema is the same one Phase 5 will use, so a plan produced today may
-        legitimately select analysis or review. Rather than letting it route into a node
-        that does not exist, the branch is switched off and the run says so.
-        """
-        updates: dict[str, bool] = {}
-        skipped: list[str] = []
-        for node in PLANNABLE_NODES:
-            flag = f"include_{node}"
-            if getattr(plan, flag) and node not in IMPLEMENTED_NODES:
-                updates[flag] = False
-                skipped.append(node)
-        if not updates:
-            return plan, []
-        # One line naming every skipped branch: three near-identical warnings read as
-        # noise, and the point is the same.
-        return plan.model_copy(update=updates), [
-            "the plan selected "
-            + ", ".join(skipped)
-            + ", which this build does not implement yet; skipped"
-        ]
 
     async def _check_cancelled(self) -> None:
         await self.session.refresh(self.run)

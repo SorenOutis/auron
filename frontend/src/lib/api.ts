@@ -282,12 +282,22 @@ export interface RunReview {
 
 export type ApprovalDecision = 'approve' | 'revise' | 'reject'
 
+/** The parked draft, as captured when the gate opened. */
+export interface DraftPreview {
+  characters: number
+  words: number
+  excerpt: string
+  round: number
+}
+
 export interface RunApproval {
   actor: string
   decision: ApprovalDecision
   note: string
   round: number
   created_at: string
+  draft_hash?: string | null
+  draft_preview?: DraftPreview | null
 }
 
 export interface RunDetail extends WorkflowRunSummary {
@@ -300,6 +310,10 @@ export interface RunDetail extends WorkflowRunSummary {
   approvals: RunApproval[]
   /** True while the run is parked at the human gate. */
   awaiting_approval: boolean
+  /** SHA-256 of the draft the gate is parked on. */
+  draft_hash?: string | null
+  /** Size and excerpt of the parked draft, captured with the hash. */
+  draft_preview?: DraftPreview | null
   warnings: string[]
 }
 
@@ -481,10 +495,15 @@ export const api = {
   },
 
   /** Record a human decision at the gate. A revision re-enters the graph server-side. */
-  decideApproval: (id: string, decision: ApprovalDecision, note: string) =>
+  decideApproval: (
+    id: string,
+    decision: ApprovalDecision,
+    note: string,
+    revisionDraftHash?: string | null,
+  ) =>
     request<{ run: WorkflowRunSummary; recorded: boolean }>(`/api/runs/${id}/approval`, {
       method: 'POST',
-      body: { decision, note },
+      body: { decision, note, revision_draft_hash: revisionDraftHash ?? null },
     }),
 
   /** Stored evaluation reports. Read-only: a suite of real runs is started from the CLI. */

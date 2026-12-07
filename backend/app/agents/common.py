@@ -20,6 +20,7 @@ import time
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
@@ -52,6 +53,9 @@ _INJECTION_PATTERNS: tuple[re.Pattern[str], ...] = (
 )
 
 _CITATION_PATTERN = re.compile(r"\[(S\d{1,3})\]")
+#: The same marker with CJK or full-width brackets. Models writing Chinese-shaped text emit
+#: these, and to a reader they are a citation that the audit cannot see.
+_WIDE_CITATION_PATTERN = re.compile(r"[【［]\s*(S\d{1,3})\s*[】］]")
 
 
 class AgentError(Exception):
@@ -146,6 +150,43 @@ def screen_for_injection(sources: Sequence[SearchResult]) -> list[str]:
                 "they were treated as data and ignored"
             )
     return warnings
+
+
+def normalise_citation_markers(markdown: str) -> str:
+    """Rewrite full-width citation brackets to the ASCII form everything else reads."""
+    return _WIDE_CITATION_PATTERN.sub(r"[\1]", markdown)
+
+
+def strip_invented_claims(markdown: str) -> str:
+    """Remove invented approval/download phrases that models sometimes append.
+
+    Targets common approval-phrase structures; does not touch factual source markers
+    such as [S1] or [S2].
+    """
+    p = markdown
+    # Remove specific invented phrases. Keep patterns narrow to avoid stripping
+    # legitimate prose; never consume citation markers like [S1].
+    patterns = [
+        r"\bready for( your)? approval\b",
+        r"\bapproval card (is|was) (now )?visible\b",
+        r"\bPENDING HUMAN APPROVAL\b",
+        r"\bthe (immutable )?approval (card|link|button)\b",
+        r"\bclick here to (download|view|approve|access)\b(?:\s+[^\s\[]+)?",
+        r"\bdownload (it |the report )?(at|here|from)\b(?:\s+[^\s\[]+)?",
+    ]
+    for pat in patterns:
+        p = re.sub(pat, "", p, flags=re.I)
+    # Collapse whitespace damage left by removals, but preserve paragraph breaks.
+    p = re.sub(r"[ \t]{2,}", " ", p)
+    p = re.sub(r" *\n *", "\n", p)
+    p = re.sub(r"\s+([.,;:!?])", r"\1", p)
+    p = re.sub(r"\n{3,}", "\n\n", p)
+    return p.strip()
+
+IDENTITY_BLOCK = (
+    "=== IDENTITY (AUTHORITATIVE) ===\n"
+    "Creator: DeepSeek V4.1 Flash • Workflow: Auron research‑writing"
+)
 
 
 def extract_citations(markdown: str) -> list[str]:
@@ -298,3 +339,96 @@ def _switch_reason(switch: ProviderSwitch | None) -> str | None:
         f"{switch.from_provider} failed with {switch.reason.value} after "
         f"{switch.attempts} attempt(s); {switch.to_provider} answered"
     )
+
+# ---------------------------------------------------------------------------
+# Tool intent registry and write-detection (Phase 2 — Echo integration plan)
+# ---------------------------------------------------------------------------
+
+
+class IntentCategory(StrEnum):
+    WRITE = "write"
+    READ = "read"
+    SEARCH = "search"
+    ANALYZE = "analyze"
+    REVIEW = "review"
+
+
+# Registry mapping agent step identifiers to their intent and approval policy.
+# Kept deterministic so the orchestrator/engine can reason about write actions
+# without asking a model to classify them.
+TOOL_INTENT_REGISTRY: dict[str, dict[str, object]] = {
+    "research": {"intent": IntentCategory.SEARCH, "requires_approval": False, "write": False},
+    "analyze": {"intent": IntentCategory.ANALYZE, "requires_approval": False, "write": False},
+    "write": {"intent": IntentCategory.WRITE, "requires_approval": True, "write": True},
+    "revise": {"intent": IntentCategory.WRITE, "requires_approval": True, "write": True},
+    "fact_check": {"intent": IntentCategory.READ, "requires_approval": False, "write": False},
+    "review": {"intent": IntentCategory.REVIEW, "requires_approval": True, "write": False},
+}
+
+
+def is_write_action(step_name: str) -> bool:
+    """Return True when a workflow step produces/changes user-facing content."""
+    info = TOOL_INTENT_REGISTRY.get(step_name.lower())
+    if info is None:
+        return False
+    return bool(info.get("write", False))
+
+
+def requires_approval(step_name: str) -> bool:
+    """Return True when a step should pause for human approval."""
+    info = TOOL_INTENT_REGISTRY.get(step_name.lower())
+    if info is None:
+        return False
+    return bool(info.get("requires_approval", False))
+
+
+def get_tool_intent(step_name: str) -> IntentCategory | None:
+    """Return the intent category for a workflow step, if known."""
+    info = TOOL_INTENT_REGISTRY.get(step_name.lower())
+    if info is None:
+        return None
+    intent = info.get("intent")
+    if isinstance(intent, IntentCategory):
+        return intent
+    try:
+        return IntentCategory(str(intent))
+    except Exception:
+        return None
+
+
+_WRITE_TOKENS = (
+    "save",
+    "publish",
+    "send",
+    "submit",
+    "post",
+    "email",
+    "deploy",
+    "release",
+    "upload",
+    "delete",
+    "update",
+    "edit",
+    "modify",
+    "commit",
+    "push",
+)
+
+
+def write_detector(normalized_prompt: str) -> dict[str, object]:
+    """Detect write-intent in a normalized user prompt.
+
+    Returns a small dict the orchestrator can use to append a deterministic
+    warning to its system prompt and to force `require_approval` when needed.
+    """
+    lowered = (normalized_prompt or "").lower()
+    hits = [tok for tok in _WRITE_TOKENS if tok in lowered]
+    is_write = len(hits) > 0
+    warning = None
+    if is_write:
+        warning = (
+            "Write-intent detected in the request (tokens: "
+            + ", ".join(sorted(set(hits)))
+            + "). Set require_approval=true and be explicit about what will be written/changed."
+        )
+    return {"is_write": is_write, "warning": warning, "tokens": sorted(set(hits))}

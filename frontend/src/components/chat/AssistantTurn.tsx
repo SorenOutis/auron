@@ -71,7 +71,11 @@ export function AssistantTurn({
   onOpenRecord: () => void
   onCancel: () => void
   onRunAgain: () => void
-  onDecision: (decision: ApprovalDecision, note: string) => Promise<void>
+  onDecision: (
+    decision: ApprovalDecision,
+    note: string,
+    revisionDraftHash?: string | null,
+  ) => Promise<void>
   onPreviewSource: (source: WorkflowSource) => void
   artifacts: Artifact[]
   generatingArtifact: ArtifactFormat | null
@@ -96,7 +100,7 @@ export function AssistantTurn({
   const mediumFindings = run.findings.filter((finding) => finding.severity === 'medium').length
 
   const decide = async (decision: ApprovalDecision) => {
-    await onDecision(decision, note.trim())
+    await onDecision(decision, note.trim(), run.draft_hash ?? null)
     setNote('')
   }
 

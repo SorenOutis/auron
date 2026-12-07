@@ -56,8 +56,8 @@ deployable release with documentation.
 | Production Compose file, Dockerfiles, nginx config | Done — see the caveat below |
 | Architecture, API, configuration, deployment, evaluation docs | Done |
 
-**Backend:** 331 offline tests + 103 live-database integration tests pass.
-**Frontend:** 71 component tests pass, TypeScript build clean.
+**Backend:** 357 offline tests + 111 live-database integration tests pass.
+**Frontend:** 80 component tests pass, TypeScript build clean.
 Neither suite touches the network.
 
 ### What a run does today
@@ -113,6 +113,12 @@ What the gate cannot do: buy a revision round the plan did not budget for, appro
 mechanical citation finding, or open twice for the same run. A revision request or a
 rejection carries a note — "make it better" is not an instruction, and a rejection with no
 reason is not a review.
+
+The planner also cannot grant itself work. Every plan carries an `allowed_actions` policy,
+injected into the prompt so a plan is proposed within it and enforced after parsing so one
+that asks for more is accepted and then run with that branch switched off and the refusal
+logged. The field is hidden from the schema the model fills: a policy the model can widen
+constrains nothing.
 
 ![approval gate](docs/phase7-real-gate.png)
 
