@@ -53,12 +53,12 @@ async def test_the_migration_fails_older_duplicates_and_keeps_the_newest(db_sess
         status="queued",
         created_at=now,
     )
-    db_session.add_all([older, newer])
-    await db_session.flush()
 
     # Simulate a database that predates the constraint. DDL is transactional in
     # PostgreSQL, so the rollback fixture restores the index after this test.
     await db_session.execute(text("DROP INDEX uq_workflow_runs_one_active"))
+    db_session.add_all([older, newer])
+    await db_session.flush()
 
     await db_session.execute(text(f"DROP TABLE IF EXISTS {migration._DUPLICATES_TABLE}"))
     await db_session.execute(text(migration._CREATE_DUPLICATES_TABLE))
