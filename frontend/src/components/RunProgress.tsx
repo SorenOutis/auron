@@ -1,37 +1,8 @@
-import { useEffect, useState } from 'react'
-
 import type { RunStatus, WorkflowStep } from '../lib/api'
-import { formatElapsed, labelForNode, nodeBase } from '../lib/timeline'
-
-const ACTIVE: RunStatus[] = [
-  'queued',
-  'planning',
-  'researching',
-  'analyzing',
-  'writing',
-  'fact_checking',
-  'reviewing',
-  'awaiting_approval',
-]
-
-/** Seconds since a timestamp, ticking while the run is live. A clock that never moves
- *  reads as a frozen page, which is the thing a progress bar exists to prevent. */
-function useElapsed(startedAt: string | null, stoppedAt: string | null, live: boolean): number | null {
-  const [now, setNow] = useState(() => Date.now())
-
-  useEffect(() => {
-    if (!live) return
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(timer)
-  }, [live])
-
-  if (startedAt === null) return null
-  const start = new Date(startedAt).getTime()
-  if (Number.isNaN(start)) return null
-  const end = stoppedAt !== null ? new Date(stoppedAt).getTime() : now
-  if (Number.isNaN(end)) return null
-  return Math.max(0, Math.round((end - start) / 1000))
-}
+import { progressOf } from '../lib/progress'
+import { isActiveStatus } from '../lib/status'
+import { formatElapsed, labelForNode } from '../lib/timeline'
+import { useElapsed } from '../lib/useElapsed'
 
 export function RunProgress({
   planned,
@@ -48,23 +19,14 @@ export function RunProgress({
   startedAt: string | null
   completedAt: string | null
 }) {
-  const live = ACTIVE.includes(status)
+  const live = isActiveStatus(status)
   const elapsed = useElapsed(startedAt, live ? null : completedAt, live)
-
-  const done = new Set(
-    steps.filter((step) => step.status === 'completed').map((step) => nodeBase(step.step_key)),
+  const { total, finished, failed, percent, waiting, current: currentNode } = progressOf(
+    planned,
+    steps,
+    status,
   )
-  const running = steps.find((step) => step.status === 'running')
-  const failed = steps.some((step) => step.status === 'failed')
-
-  // Progress is counted against the plan, not the step rows: a revision round runs the
-  // same node twice, and "4 of 5" while four nodes are done is the number that is true.
-  const total = planned.length
-  const finished = planned.filter((node) => done.has(node)).length
-  const percent = total > 0 ? Math.round((finished / total) * 100) : 0
-
-  const current = running !== undefined ? labelForNode(nodeBase(running.step_key)) : null
-  const waiting = status === 'awaiting_approval'
+  const current = currentNode !== null ? labelForNode(currentNode) : null
 
   return (
     <div className="mt-4">

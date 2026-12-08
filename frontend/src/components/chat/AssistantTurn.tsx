@@ -1,11 +1,10 @@
 import { useState } from 'react'
 
-import { AgentActivity } from '../AgentActivity'
 import { DocumentSuggestion } from '../artifacts/DocumentSuggestion'
 import { AuronMark } from '../AuronMark'
 import { Markdown } from '../Markdown'
-import { RunProgress } from '../RunProgress'
 import { SourceList } from '../sources/SourceList'
+import { ThinkingPanel } from './ThinkingPanel'
 import type {
   ApprovalDecision,
   RunDetail,
@@ -38,8 +37,9 @@ function outputLabel(run: RunDetail): string {
  * One assistant turn: the run, answered.
  *
  * A chat window puts the answer first and the work behind it. So the turn leads with the
- * draft, keeps the evidence and the work log directly under it, and puts the one human
- * decision the engine can ask for inline — where the reader already is.
+ * draft, folds the run's thinking into one panel above it (open while the engine works,
+ * collapsed to a receipt afterwards), and puts the one human decision the engine can ask
+ * for inline — where the reader already is.
  */
 export function AssistantTurn({
   workflow,
@@ -91,9 +91,6 @@ export function AssistantTurn({
   const current = runningStep !== undefined ? labelForNode(nodeBase(runningStep.step_key)) : null
   const label = statusWord(run.status)
   const lastReview = run.reviews[run.reviews.length - 1]
-  const doneSteps = new Set(
-    run.steps.filter((step) => step.status === 'completed').map((step) => nodeBase(step.step_key)),
-  ).size
   const tokens = run.tokens_in + run.tokens_out
   const cancelRequested = run.cancel_requested_at !== null
   const highFindings = run.findings.filter((finding) => finding.severity === 'high').length
@@ -134,15 +131,15 @@ export function AssistantTurn({
           </span>
         </div>
 
-        {(active || run.awaiting_approval) && (
-          <RunProgress
-            planned={planned}
-            steps={run.steps}
-            status={run.status}
-            startedAt={run.started_at}
-            completedAt={run.completed_at}
-          />
-        )}
+        <ThinkingPanel
+          timeline={timeline}
+          planned={planned}
+          steps={run.steps}
+          status={run.status}
+          startedAt={run.started_at}
+          completedAt={run.completed_at}
+          tokens={tokens}
+        />
 
         {run.final_output !== null ? (
           <div className="mt-5">
@@ -314,39 +311,6 @@ export function AssistantTurn({
             </summary>
             <div className="border-t border-hairline px-2.5 py-2.5">
               <SourceList sources={run.sources} onPreview={onPreviewSource} />
-            </div>
-          </details>
-        )}
-
-        {timeline.length > 0 && (
-          <details
-            className="group mt-5 rounded-card border border-hairline bg-white/[0.018] open:bg-white/[0.028]"
-            open={active}
-          >
-            <summary className="cursor-pointer list-none px-4 py-3 text-[11.5px] font-medium text-ink-400 transition-colors hover:text-bone [&::-webkit-details-marker]:hidden">
-              <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <svg
-                  viewBox="0 0 12 12"
-                  className="size-2.5 text-ink-600 transition-transform group-open:rotate-90"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.7"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="m4 2.5 4 3.5-4 3.5" />
-                </svg>
-                Work log
-                <span className="font-normal text-ink-600">
-                  {timeline.length} step{timeline.length === 1 ? '' : 's'}
-                  {planned.length > 0 && ` · ${doneSteps} of ${planned.length} planned`}
-                  {active ? ' · live' : ''}
-                </span>
-              </span>
-            </summary>
-            <div className="px-4 pb-4 pt-1">
-              <AgentActivity items={timeline} live={active} heading={false} />
             </div>
           </details>
         )}
