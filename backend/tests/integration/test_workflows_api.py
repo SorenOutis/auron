@@ -198,6 +198,23 @@ async def test_malformed_cursors_are_refused(stack: Stack):
             assert "ISO-8601" in response.json()["message"]
 
 
+async def test_workflow_history_cursor_round_trips(stack: Stack):
+    async with stack.client() as client:
+        first = await _create_workflow(client, title="First question")
+        second = await _create_workflow(client, title="Second question")
+
+        page = await client.get("/api/workflows", params={"limit": 1})
+        assert page.status_code == 200, page.text
+        assert [item["id"] for item in page.json()["items"]] == [second["id"]]
+        cursor = page.json()["next_cursor"]
+        assert cursor
+
+        rest = await client.get("/api/workflows", params={"limit": 1, "cursor": cursor})
+
+    assert rest.status_code == 200, rest.text
+    assert [item["id"] for item in rest.json()["items"]] == [first["id"]]
+
+
 async def test_creating_with_an_unknown_provider_is_refused(stack: Stack):
     async with stack.client() as client:
         for field, label in (
