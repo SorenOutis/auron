@@ -35,7 +35,14 @@ from workflow_stack import (
 
 from app.core.security import hash_password
 from app.core.settings import Settings
-from app.db.models import ProviderConfig, User, Workflow, WorkflowRun, WorkflowStep
+from app.db.models import (
+    AgentEvent,
+    ProviderConfig,
+    User,
+    Workflow,
+    WorkflowRun,
+    WorkflowStep,
+)
 from app.providers.base import ErrorClass
 from app.providers.fake import FakeProvider
 from app.search.base import SearchError
@@ -691,9 +698,19 @@ async def test_a_run_that_stops_recording_progress_is_failed(stack: Stack):
         await session.refresh(workflow)
         assert run.status == "failed"
         assert run.error_code == "interrupted"
-        assert "no progress" in run.error_message
+        assert "stopped reporting progress" in run.error_message
         assert run.completed_at is not None
         assert workflow.status == "failed"
+
+        # The record has to explain itself too: a failed run whose monitor shows nothing
+        # gives the reader a status with no reason.
+        event = await session.scalar(
+            select(AgentEvent)
+            .where(AgentEvent.run_id == run_id, AgentEvent.event_type == "run.failed")
+            .order_by(AgentEvent.id.desc())
+        )
+        assert event is not None
+        assert "no progress" in (event.message or "")
 
 
 async def test_a_slow_run_is_not_mistaken_for_a_dead_one(stack: Stack):
