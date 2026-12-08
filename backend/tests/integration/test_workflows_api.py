@@ -186,6 +186,52 @@ async def test_a_follow_up_hands_the_agents_the_earlier_turn(stack: Stack):
     assert "Do not reuse citation labels from the earlier answer" in objective
 
 
+# --- paging and input validation -----------------------------------------
+
+
+async def test_malformed_cursors_are_refused(stack: Stack):
+    async with stack.client() as client:
+        for path in ("/api/workflows?cursor=not-a-date", "/api/runs?cursor=not-a-date"):
+            response = await client.get(path)
+            assert response.status_code == 400, response.text
+            assert response.json()["error_code"] == "validation_error"
+            assert "ISO-8601" in response.json()["message"]
+
+
+async def test_creating_with_an_unknown_provider_is_refused(stack: Stack):
+    async with stack.client() as client:
+        for field, label in (
+            ("primary_provider_id", "primary"),
+            ("fallback_provider_id", "fallback"),
+        ):
+            response = await client.post(
+                "/api/workflows",
+                json={
+                    "title": "Explain Riverdale nitrate",
+                    "objective": "Explain the river.",
+                    field: str(uuid.uuid4()),
+                },
+            )
+            assert response.status_code == 404, response.text
+            assert f"The {label} provider configuration was not found" in response.text
+
+
+async def test_cancelling_a_finished_run_is_a_no_op(stack: Stack):
+    async with stack.client() as client:
+        workflow = await _create_workflow(client)
+        started = await _start_run(client, workflow["id"])
+        run = await _wait_for_terminal(client, started.json()["run"]["id"])
+
+        response = await client.post(f"/api/runs/{run['id']}/cancel")
+        after = (await client.get(f"/api/runs/{run['id']}")).json()
+
+    assert response.status_code == 200, response.text
+    assert response.json()["cancellation_requested"] is False
+    assert after["status"] == "completed"
+    assert after["cancel_requested_at"] is None
+    assert after["final_output"] == run["final_output"]
+
+
 # --- deletion -------------------------------------------------------------
 
 
