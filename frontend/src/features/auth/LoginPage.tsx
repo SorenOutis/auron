@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 
 import { AuronMark } from '../../components/AuronMark'
-import { describeError, useAuth } from './AuthContext'
+import { describeError, useAuth } from './auth-context'
 
 const PIPELINE = [
   { name: 'Orchestrator', note: 'plans inside a fixed graph and a hard budget' },

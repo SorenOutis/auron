@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 
-import { describeError } from '../features/auth/AuthContext'
+import { describeError } from '../features/auth/auth-context'
 import { api } from '../lib/api'
 import type { ProviderConfig, ProviderTestResult, ProviderType } from '../lib/api'
 
@@ -184,9 +184,9 @@ export function ProviderSettingsPage() {
   const [submitting, setSubmitting] = useState(false)
 
   const refresh = useCallback(async () => {
-    setError(null)
     try {
       setProviders(await api.listProviders())
+      setError(null)
     } catch (caught) {
       setError(describeError(caught))
     }

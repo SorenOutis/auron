@@ -8,7 +8,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { describeError } from '../auth/AuthContext'
+import { describeError } from '../auth/auth-context'
 import { api } from '../../lib/api'
 import type { ApprovalDecision, RunDetail, RunEvent, WorkflowDetail } from '../../lib/api'
 import { isTerminalEvent, subscribeToRun } from '../../lib/events'
@@ -18,6 +18,7 @@ import { isActiveStatus } from '../../lib/status'
 /** How many events the monitor keeps in the DOM. A long run can emit dozens; the run
  *  record, not this list, is the complete history. */
 const MAX_EVENTS = 50
+const NO_EVENTS: RunEvent[] = []
 
 export function useRunMonitor(workflowId: string | null) {
   const [workflow, setWorkflow] = useState<WorkflowDetail | null>(null)
@@ -87,19 +88,19 @@ export function useRunMonitor(workflowId: string | null) {
     void refresh()
   }, [workflowId, refresh])
 
+  const runId = run?.id
+  const runIsActive = run !== null && isActiveStatus(run.status)
+
   // Load the recorded event log for the selected run. Cheap and bounded, and it means a
   // reopened run shows what happened without waiting for a stream to replay.
   useEffect(() => {
-    if (run === null) {
-      setEvents([])
-      return
-    }
-    eventsRunId.current = run.id
+    if (runId === undefined) return
+    eventsRunId.current = runId
     let cancelled = false
     void api
-      .getRunEvents(run.id)
+      .getRunEvents(runId)
       .then((history) => {
-        if (!cancelled && eventsRunId.current === run.id) {
+        if (!cancelled && eventsRunId.current === runId) {
           setEvents(history.slice(-MAX_EVENTS).reverse())
         }
       })
@@ -109,16 +110,15 @@ export function useRunMonitor(workflowId: string | null) {
     return () => {
       cancelled = true
     }
-  }, [run?.id])
+  }, [runId])
 
   // Live tail while the run is in flight. The stream is a convenience: terminal events
   // and any reconnect both trigger a refetch of the run record, which is the truth.
   useEffect(() => {
-    if (run === null || !isActiveStatus(run.status)) return
+    if (runId === undefined || !runIsActive) return
 
-    setStreaming(true)
-    const runId = run.id
     const unsubscribe = subscribeToRun(runId, {
+      onOpen: () => setStreaming(true),
       onEvent: (event) => {
         if (eventsRunId.current !== runId) return
         setEvents((current) => {
@@ -143,24 +143,24 @@ export function useRunMonitor(workflowId: string | null) {
       unsubscribe()
       setStreaming(false)
     }
-  }, [run?.id, run?.status, loadRun, refresh])
+  }, [runId, runIsActive, loadRun, refresh])
 
   // Safety net: a slow poll while active, so a stream that never opened (wrong proxy,
   // older browser) cannot leave the page frozen on "running" forever.
   useEffect(() => {
-    if (run === null || !isActiveStatus(run.status)) return
+    if (runId === undefined || !runIsActive) return
 
     pollTimer.current = window.setTimeout(() => {
       // Refreshes the workflow as well as the run: the history list below is built from
       // the workflow's runs, and a row still reading "queued" next to a header reading
       // "planning" is the kind of small lie this project keeps trying not to tell.
-      void refresh(run.id).catch((caught: unknown) => setError(describeError(caught)))
+      void refresh(runId).catch((caught: unknown) => setError(describeError(caught)))
     }, 3000)
 
     return () => {
       if (pollTimer.current !== null) window.clearTimeout(pollTimer.current)
     }
-  }, [run, refresh])
+  }, [runId, runIsActive, refresh])
 
   const startRun = useCallback(
     async (message?: string): Promise<boolean> => {
@@ -232,28 +232,32 @@ export function useRunMonitor(workflowId: string | null) {
     [loadRun],
   )
 
+  // A finished run's last events are history, not a live tail; hide them while the
+  // monitor has no run so a new conversation never shows the previous run's timeline.
+  const visibleEvents = run === null ? NO_EVENTS : events
+
   //: The planned node sequence is carried by the `plan.created` event, which is the
   //: engine's own statement of what this run intends to do (after masking branches the
   //: build cannot execute). Deriving it in the client would be a second, drifting copy.
   const planned = useMemo(() => {
-    const source = events.find((event) => event.type === 'plan.created')
+    const source = visibleEvents.find((event) => event.type === 'plan.created')
     const steps = source?.data?.steps
     return Array.isArray(steps)
       ? steps.filter((item): item is string => typeof item === 'string')
       : []
-  }, [events])
+  }, [visibleEvents])
 
   // The same events, grouped into what a person watches: a node, and the evidence it
   // produced. Rebuilt only when the stream moves, not on every clock tick.
   const timeline = useMemo(
-    () => buildTimeline(events, { planned, sources: run?.sources ?? [] }),
-    [events, planned, run?.sources],
+    () => buildTimeline(visibleEvents, { planned, sources: run?.sources ?? [] }),
+    [visibleEvents, planned, run?.sources],
   )
 
   return {
     workflow,
     run,
-    events,
+    events: visibleEvents,
     streaming,
     error,
     busy,

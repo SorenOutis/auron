@@ -1,7 +1,8 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
-import { Markdown, parseMarkdown } from './Markdown'
+import { Markdown } from './Markdown'
+import { parseMarkdown } from '../lib/markdown'
 
 describe('parseMarkdown', () => {
   it('recognises headings, bullets, and paragraphs', () => {

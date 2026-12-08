@@ -1,19 +1,10 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 
-import { ApiError, api } from '../../lib/api'
+import { api } from '../../lib/api'
 import type { User } from '../../lib/api'
-
-type AuthStatus = 'loading' | 'authenticated' | 'anonymous'
-
-interface AuthContextValue {
-  user: User | null
-  status: AuthStatus
-  signIn: (email: string, password: string) => Promise<void>
-  signOut: () => Promise<void>
-}
-
-const AuthContext = createContext<AuthContextValue | null>(null)
+import { AuthContext } from './auth-context'
+import type { AuthContextValue, AuthStatus } from './auth-context'
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
@@ -64,19 +55,4 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
-}
-
-export function useAuth(): AuthContextValue {
-  const context = useContext(AuthContext)
-  if (context === null) {
-    throw new Error('useAuth must be used inside an AuthProvider')
-  }
-  return context
-}
-
-export function describeError(error: unknown): string {
-  if (error instanceof ApiError) {
-    return error.message
-  }
-  return 'Something went wrong.'
 }

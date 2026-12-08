@@ -3,6 +3,9 @@
   "plugins": ["react", "typescript", "oxc"],
   "rules": {
     "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
+    "react/only-export-components": ["warn", { "allowConstantExport": true }],
+    // The app deliberately loads data and resets state from effects; it does not use
+    // React Compiler, so this advisory rule has no optimization to protect here.
+    "react/set-state-in-effect": "off"
   }
 }
