@@ -4,6 +4,7 @@ import { ArtifactPreview, ArtifactPreviewSheet } from '../components/artifacts/A
 import { AuronMark } from '../components/AuronMark'
 import { AssistantTurn } from '../components/chat/AssistantTurn'
 import { ChatComposer } from '../components/chat/ChatComposer'
+import { ConversationInspector } from '../components/chat/ConversationInspector'
 import { SourcePreview, SourcePreviewSheet } from '../components/sources/SourcePreview'
 import { describeError } from '../features/auth/auth-context'
 import { useRunMonitor } from '../features/runs/useRunMonitor'
@@ -232,7 +233,10 @@ function Welcome({
 
       {provider !== undefined && (
         <p className="mt-5 inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-full border border-hairline bg-white/[0.03] px-3 py-1.5 text-[11px] text-ink-500">
-          <span className="glyph glyph-ok" aria-hidden="true" />
+          <span
+            className={`glyph ${provider.last_test_ok === false ? 'glyph-warn' : 'glyph-ok'}`}
+            aria-hidden="true"
+          />
           <span>Working through</span>
           <span className="font-medium text-ink-200">{provider.display_name}</span>
           <span className="text-ink-600">
@@ -240,6 +244,23 @@ function Welcome({
             <span className="font-mono text-[10.5px]">{provider.model_name}</span>
           </span>
         </p>
+      )}
+
+      {provider !== undefined && provider.last_test_ok === false && (
+        // A run cannot start through a provider whose last test failed. Saying so here
+        // is cheaper than letting the reader write a question and watch it fail.
+        <div className="mt-4 flex items-start gap-3 rounded-card border border-ochre/20 bg-ochre/[0.055] p-3.5">
+          <span className="mt-1.5 glyph glyph-warn" aria-hidden="true" />
+          <div>
+            <p className="text-[12px] leading-relaxed text-ink-300">
+              The last connection test for {provider.display_name} failed, so a run may not
+              start.
+            </p>
+            <button type="button" onClick={onManageProviders} className="btn mt-2.5">
+              Check provider
+            </button>
+          </div>
+        </div>
       )}
 
       <div className="mt-6 grid gap-2.5 sm:grid-cols-2">
@@ -312,6 +333,9 @@ export function DashboardPage({
   const [pendingPrompt, setPendingPrompt] = useState<string | null>(null)
   const [pendingStartId, setPendingStartId] = useState<string | null>(null)
   const [preview, setPreview] = useState<PreviewTarget | null>(null)
+  //: The inspector is a rail, not a popover: it stays open while the reader checks one
+  //: source after another, and closing a source preview returns to it.
+  const [inspectorOpen, setInspectorOpen] = useState(false)
   const [artifacts, setArtifacts] = useState<Artifact[]>([])
   const [generatingArtifact, setGeneratingArtifact] = useState<ArtifactFormat | null>(null)
   const [artifactError, setArtifactError] = useState<string | null>(null)
@@ -556,6 +580,11 @@ export function DashboardPage({
   const showWelcome = conversationId === null && pendingPrompt === null
   const orderedRuns =
     workflow === null ? [] : [...workflow.runs].sort((a, b) => a.run_number - b.run_number)
+  const recordedRuns = orderedRuns
+    .map((turn) =>
+      monitor.run !== null && turn.id === monitor.run.id ? monitor.run : runDetails[turn.id],
+    )
+    .filter((detail): detail is RunDetail => detail !== undefined)
 
   const headerStatus =
     monitor.run !== null
@@ -595,9 +624,23 @@ export function DashboardPage({
               {workflow !== null && <span>{relativeTime(workflow.updated_at)}</span>}
             </div>
           </div>
-          <button type="button" onClick={() => onOpenRecord(conversationId)} className="btn">
-            Full record
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setPreview(null)
+                setInspectorOpen((open) => !open)
+              }}
+              aria-expanded={inspectorOpen && preview === null}
+              aria-controls="conversation-details"
+              className="btn-quiet hidden xl:inline-flex"
+            >
+              Sources &amp; usage
+            </button>
+            <button type="button" onClick={() => onOpenRecord(conversationId)} className="btn">
+              Full record
+            </button>
+          </div>
         </header>
       )}
 
@@ -748,6 +791,23 @@ export function DashboardPage({
         }
       />
         </div>
+
+        {preview === null && inspectorOpen && conversationId !== null && (
+          <aside
+            id="conversation-details"
+            aria-label="Sources and usage"
+            className="hidden w-[360px] shrink-0 border-l border-hairline bg-[#191714]/75 xl:flex xl:min-h-0 xl:flex-col"
+          >
+            <ConversationInspector
+              runs={orderedRuns}
+              details={recordedRuns}
+              provider={provider}
+              providersLoaded={providers !== null}
+              onPreviewSource={(source) => setPreview({ kind: 'source', source })}
+              onClose={() => setInspectorOpen(false)}
+            />
+          </aside>
+        )}
 
         {preview !== null &&
           (preview.kind === 'source' || (workflow !== null && monitor.run !== null)) && (
