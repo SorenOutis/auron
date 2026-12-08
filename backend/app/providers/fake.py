@@ -113,6 +113,9 @@ class FakeProvider:
     async def list_models(self) -> list[str]:
         return [self.model_name]
 
+    async def aclose(self) -> None:
+        """No HTTP client to release; present so the protocol stays honest."""
+
     # --- helpers ----------------------------------------------------------
 
     @staticmethod

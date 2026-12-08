@@ -122,6 +122,20 @@ class ProviderResolver:
             self.on_switch(switch)
         return response, switch
 
+    async def aclose(self) -> None:
+        """Release both providers' HTTP clients, once each.
+
+        Providers own connection pools. A run builds a fresh resolver and the engine
+        never sees the clients, so without this the pools survive until garbage
+        collection. Closing is idempotent in both provider implementations.
+        """
+        closed: set[int] = set()
+        for provider in (self.primary, self.fallback):
+            if provider is None or id(provider) in closed:
+                continue
+            closed.add(id(provider))
+            await provider.aclose()
+
     @staticmethod
     def _label(provider: ModelProvider) -> str:
         return f"{provider.provider_type}:{provider.model_name}"

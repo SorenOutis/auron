@@ -402,6 +402,23 @@ async def test_token_ceiling_is_enforced(stack: Stack):
     assert run["error_code"] == "budget_exceeded"
 
 
+async def test_token_ceiling_counts_input_and_output_tokens(stack: Stack):
+    # FakeProvider reports 10 in + 20 out per call. A ceiling of 25 is above the first
+    # step's output alone, so an output-only check would let the run continue; the whole
+    # point of the documented ceiling is that it counts 30.
+    async with stack.client() as client:
+        workflow = await _create_workflow(client)
+        started = await _start_run(
+            client, workflow["id"], budgets={"max_tokens_per_workflow": 25}
+        )
+        run = await _wait_for_terminal(client, started.json()["run"]["id"])
+
+    assert run["status"] == "failed"
+    assert run["error_code"] == "budget_exceeded"
+    assert len(run["steps"]) == 1
+    assert "30 used" in (run["error_message"] or "")
+
+
 async def test_schema_failure_fails_the_run_and_keeps_the_raw_reply(stack: Stack):
     # A provider that returns prose for every call cannot satisfy any schema, and the
     # repair attempt fails the same way.

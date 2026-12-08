@@ -52,9 +52,13 @@ jobs:
         working-directory: backend
         run: uv run ruff check .
 
+      - name: Reset coverage data
+        working-directory: backend
+        run: uv run coverage erase
+
       - name: Unit and API tests (no network, no database)
         working-directory: backend
-        run: uv run pytest
+        run: uv run pytest --cov=app --cov-branch --cov-report= --cov-append
 
       - name: Apply migrations
         working-directory: backend
@@ -62,7 +66,16 @@ jobs:
 
       - name: Integration tests (live PostgreSQL)
         working-directory: backend
-        run: uv run pytest -m integration
+        run: uv run pytest -m integration --cov=app --cov-branch --cov-report= --cov-append
+
+      # Combined suites currently land around 90% total, 90% engine and 80% workflow
+      # service. The floors ratchet those numbers without making incidental drift red.
+      - name: Combined coverage report
+        working-directory: backend
+        run: |
+          uv run coverage report --fail-under=89
+          uv run coverage report --include='app/workflows/engine.py' --fail-under=90
+          uv run coverage report --include='app/services/workflows.py' --fail-under=80
 
       - name: Verify the migration chain renders without a database
         working-directory: backend

@@ -15,7 +15,7 @@ import logging
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -57,6 +57,25 @@ _RUNNING_VALUES = tuple(
 
 #: Keeps a reference to in-flight run tasks so they are not garbage collected mid-run.
 _active_tasks: set[asyncio.Task[None]] = set()
+
+
+def _start_lock_key(user_id: uuid.UUID) -> int:
+    """A stable signed-64-bit key for a per-user start lock."""
+    return int.from_bytes(user_id.bytes[:8], "big", signed=True)
+
+
+async def _serialize_user_starts(session: AsyncSession, user_id: uuid.UUID) -> None:
+    """Serialize run starts per account, across API workers.
+
+    The active-run SELECT and the daily-cap SELECT are check-then-act. A partial
+    unique index protects the first invariant, but nothing protects the second, and
+    the process-local rate limiter cannot serialize two workers. A transaction-scoped
+    advisory lock is the smallest database-level fix: it is held until the commit
+    that creates the run, then released.
+    """
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(:key)"), {"key": _start_lock_key(user_id)}
+    )
 
 
 def _cursor(timestamp: datetime) -> str:
@@ -369,16 +388,23 @@ async def decide_approval(
     # The page may have been open while the draft changed underneath it. A decision that
     # names a different draft is refused rather than recorded against this one, because
     # the approval row is a claim about what the person actually read.
-    if (
-        revision_draft_hash is not None
-        and draft_hash is not None
-        and revision_draft_hash != draft_hash
-    ):
-        raise AuronError(
-            ErrorCode.CONFLICT,
-            "the draft changed since it was displayed; reload the run before deciding",
-            status_code=409,
-        )
+    #
+    # Naming *no* draft is just as bad once a run has one: it would let a client approve
+    # whatever happens to be in the checkpoint without ever seeing it. Parked runs always
+    # carry a hash (_pause_for_approval writes it), so require the caller to echo it.
+    if draft_hash is not None:
+        if revision_draft_hash is None:
+            raise AuronError(
+                ErrorCode.VALIDATION_ERROR,
+                "revision_draft_hash is required when deciding a parked draft",
+                status_code=422,
+            )
+        if revision_draft_hash != draft_hash:
+            raise AuronError(
+                ErrorCode.CONFLICT,
+                "the draft changed since it was displayed; reload the run before deciding",
+                status_code=409,
+            )
 
     session.add(
         WorkflowApproval(
@@ -604,12 +630,20 @@ async def start_run(
     """Create a queued run, or return the one this idempotency key already created.
 
     A double-clicked Run button must not spend the budget twice, so the key is checked
-    before anything else and stored with a unique constraint behind it.
+    before anything else and stored with a unique constraint behind it. Two checks in
+    this function are check-then-act: no active run, and no daily cap reached. They are
+    serialized per account with an advisory lock; the partial unique index on
+    `workflow_runs` is the database-level backstop for the first one.
     """
+    # Captured before any rollback can expire the ORM instance.
+    workflow_id = workflow.id
+    user_id = workflow.user_id
+    await _serialize_user_starts(session, user_id)
+
     if idempotency_key:
         existing = await session.execute(
             select(WorkflowRun).where(
-                WorkflowRun.workflow_id == workflow.id,
+                WorkflowRun.workflow_id == workflow_id,
                 WorkflowRun.idempotency_key == idempotency_key,
             )
         )
@@ -619,7 +653,7 @@ async def start_run(
 
     active = await session.execute(
         select(WorkflowRun).where(
-            WorkflowRun.workflow_id == workflow.id,
+            WorkflowRun.workflow_id == workflow_id,
             WorkflowRun.status.notin_(_TERMINAL_VALUES),
         )
     )
@@ -633,13 +667,13 @@ async def start_run(
     # Refuse synchronously rather than queueing a run that cannot start. The engine
     # checks again before executing, because a provider can be deleted in between.
     await select_provider_configs(session, workflow)
-    await _enforce_daily_cap(session, workflow.user_id, settings)
+    await _enforce_daily_cap(session, user_id, settings)
 
     budgets = Budgets.from_settings(settings, budget_overrides)
     for attempt in (1, 2):
         run = WorkflowRun(
-            workflow_id=workflow.id,
-            run_number=await _next_run_number(session, workflow.id),
+            workflow_id=workflow_id,
+            run_number=await _next_run_number(session, workflow_id),
             trigger=trigger,
             status=RunStatus.QUEUED.value,
             budgets_json=budgets.as_dict(),
@@ -650,9 +684,33 @@ async def start_run(
         try:
             await session.commit()
         except IntegrityError:
-            # Two concurrent requests picked the same run_number; the unique constraint
-            # is the authority, not the SELECT above.
+            # Two writers raced. The rollback released the advisory lock, so take it
+            # again before re-reading; the winner has committed by the time the
+            # constraint fires.
             await session.rollback()
+            await _serialize_user_starts(session, user_id)
+            if idempotency_key:
+                existing = await session.execute(
+                    select(WorkflowRun).where(
+                        WorkflowRun.workflow_id == workflow_id,
+                        WorkflowRun.idempotency_key == idempotency_key,
+                    )
+                )
+                found = existing.scalar_one_or_none()
+                if found is not None:
+                    return found, False
+            active = await session.execute(
+                select(WorkflowRun).where(
+                    WorkflowRun.workflow_id == workflow_id,
+                    WorkflowRun.status.notin_(_TERMINAL_VALUES),
+                )
+            )
+            if active.scalars().first() is not None:
+                raise AuronError(
+                    ErrorCode.RUN_ALREADY_ACTIVE,
+                    "This workflow already has a run in progress.",
+                    status_code=409,
+                ) from None
             if attempt == 2:
                 raise AuronError(
                     ErrorCode.CONFLICT,
@@ -781,6 +839,16 @@ async def _build_engine(
     )
 
 
+async def _close_engine(engine: WorkflowEngine) -> None:
+    """Release provider connection pools without masking the run's outcome."""
+    try:
+        await engine.resolver.aclose()
+    except Exception:  # noqa: BLE001 - cleanup failure must not change the run result
+        logger.warning(
+            "could not close provider clients for run %s", engine.run.id, exc_info=True
+        )
+
+
 async def execute_run(run_id: uuid.UUID, settings: Settings) -> None:
     """Run the graph in its own session, outside any request."""
     async with get_sessionmaker()() as session:
@@ -794,7 +862,10 @@ async def execute_run(run_id: uuid.UUID, settings: Settings) -> None:
 
         engine = await _build_engine(session, run, workflow, settings)
         if engine is not None:
-            await engine.execute()
+            try:
+                await engine.execute()
+            finally:
+                await _close_engine(engine)
 
 
 async def execute_decision(run_id: uuid.UUID, settings: Settings, decision: str, note: str) -> None:
@@ -809,7 +880,10 @@ async def execute_decision(run_id: uuid.UUID, settings: Settings, decision: str,
 
         engine = await _build_engine(session, run, workflow, settings)
         if engine is not None:
-            await engine.resume(decision, note)
+            try:
+                await engine.resume(decision, note)
+            finally:
+                await _close_engine(engine)
 
 
 # --- startup recovery -----------------------------------------------------

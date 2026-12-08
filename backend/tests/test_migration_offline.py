@@ -35,6 +35,9 @@ def test_offline_migration_renders_expected_ddl():
     assert "uq_provider_configs_default_per_user" in sql
     assert "WHERE is_default" in sql
     assert "ON DELETE CASCADE" in sql
+    # 0009 resolves pre-existing duplicate live runs before adding the unique index.
+    assert "CREATE TEMP TABLE _auron_duplicate_active_workflows" in sql
+    assert "Superseded by a newer run during the one-active-run migration." in sql
 
 
 def test_constraint_names_are_not_double_prefixed():

@@ -130,7 +130,12 @@ async def test_a_person_can_take_one_task_from_idea_to_a_signed_off_deliverable(
             # 5. Approve. This resumes into export, not into a re-run: no new orchestrator.
             decision = await client.post(
                 f"/api/runs/{run_id}/approval",
-                json={"decision": "approve", "actor": "human", "note": "Ships as written."},
+                json={
+                    "decision": "approve",
+                    "actor": "human",
+                    "note": "Ships as written.",
+                    "revision_draft_hash": parked["draft_hash"],
+                },
             )
             assert decision.status_code == 202, decision.text
 
