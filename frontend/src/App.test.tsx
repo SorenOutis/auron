@@ -249,6 +249,16 @@ describe('DashboardPage', () => {
     expect(alert.textContent).toContain('Cannot reach the Auron API.')
   })
 
+  it('warns when the configured provider failed its last test', async () => {
+    mockedApi.me.mockResolvedValue(USER)
+    mockedApi.listProviders.mockResolvedValue([{ ...PROVIDER, last_test_ok: false }])
+
+    render(<App />)
+
+    expect(await screen.findByText(/last connection test .* failed/i)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Check provider' })).toBeTruthy()
+  })
+
   it('shows honest empty states instead of placeholder data', async () => {
     mockedApi.me.mockResolvedValue(USER)
     mockedApi.listProviders.mockResolvedValue([])
@@ -374,6 +384,27 @@ describe('DashboardPage', () => {
     const download = within(preview).getByRole('link', { name: 'Download Word' })
     expect(download.getAttribute('href')).toBe('blob:artifact')
     expect(download.getAttribute('download')).toBe('auron-computer-networking-run1.docx')
+  })
+
+  it('keeps the conversation\'s sources and usage in a rail beside it', async () => {
+    mockedApi.me.mockResolvedValue(USER)
+    mockedApi.listWorkflows.mockResolvedValue({ items: [WORKFLOW], next_cursor: null })
+
+    render(<App />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /^Computer networking/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Sources & usage' }))
+
+    const rail = await screen.findByRole('complementary', { name: 'Sources and usage' })
+    expect(await within(rail).findByText('TCP congestion control explained')).toBeTruthy()
+
+    fireEvent.click(
+      within(rail).getByRole('button', { name: /TCP congestion control explained/ }),
+    )
+    const preview = await screen.findByRole('dialog', { name: 'Source preview' })
+    fireEvent.click(within(preview).getByRole('button', { name: 'Close source preview' }))
+
+    expect(screen.getByRole('complementary', { name: 'Sources and usage' })).toBeTruthy()
   })
 
   it('opens the retrieved excerpt in the source preview', async () => {
