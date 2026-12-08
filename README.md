@@ -286,6 +286,9 @@ cd frontend && npm run build                # tsc -b + vite build
 cd backend  && uv run alembic upgrade head --sql   # render migrations without a database
 ```
 
+CI combines both backend suites into one branch-coverage report and enforces floors:
+**89% total, 90% for the workflow engine, 80% for the workflow service.**
+
 ## Verified end-to-end
 
 Run against the live service, not mocked:
