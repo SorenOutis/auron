@@ -15,7 +15,7 @@ Everything runs on `FakeProvider` and `FakeSearchProvider` injected through
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import delete, select
@@ -35,11 +35,19 @@ from workflow_stack import (
 
 from app.core.security import hash_password
 from app.core.settings import Settings
-from app.db.models import ProviderConfig, User, Workflow, WorkflowRun, WorkflowStep
+from app.db.models import (
+    AgentEvent,
+    ProviderConfig,
+    User,
+    Workflow,
+    WorkflowRun,
+    WorkflowStep,
+)
 from app.providers.base import ErrorClass
 from app.providers.fake import FakeProvider
 from app.search.base import SearchError
 from app.search.fake import FakeSearchProvider
+from app.services.watchdog import fail_stale_runs
 from app.services.workflows import execute_run, recover_orphaned_runs
 from app.workflows import runtime
 
@@ -653,6 +661,121 @@ async def test_orphaned_runs_are_failed_at_startup(stack: Stack):
         assert run.error_code == "interrupted"
         assert "restarted" in run.error_message
         assert workflow.status == "failed"
+
+
+# --- the watchdog ---------------------------------------------------------
+
+
+async def test_a_run_that_stops_recording_progress_is_failed(stack: Stack):
+    """Recovery only runs at boot. A task that dies while the process stays up leaves the
+    chat turn saying "working" forever, so the sweep has to end that run itself."""
+    async with stack.maker() as session:
+        workflow = Workflow(
+            user_id=stack.user.id,
+            title="Stalled",
+            objective="A task whose background task silently vanished.",
+            status="researching",
+        )
+        session.add(workflow)
+        await session.flush()
+        run = WorkflowRun(
+            workflow_id=workflow.id,
+            run_number=1,
+            trigger="initial",
+            status="researching",
+            budgets_json={},
+            created_at=datetime.now(UTC) - timedelta(minutes=90),
+            started_at=datetime.now(UTC) - timedelta(minutes=90),
+        )
+        session.add(run)
+        await session.commit()
+        run_id = run.id
+
+        touched = await fail_stale_runs(session, stale_after_seconds=1800)
+        assert run_id in touched
+
+        await session.refresh(run)
+        await session.refresh(workflow)
+        assert run.status == "failed"
+        assert run.error_code == "interrupted"
+        assert "stopped reporting progress" in run.error_message
+        assert run.completed_at is not None
+        assert workflow.status == "failed"
+
+        # The record has to explain itself too: a failed run whose monitor shows nothing
+        # gives the reader a status with no reason.
+        event = await session.scalar(
+            select(AgentEvent)
+            .where(AgentEvent.run_id == run_id, AgentEvent.event_type == "run.failed")
+            .order_by(AgentEvent.id.desc())
+        )
+        assert event is not None
+        assert "no progress" in (event.message or "")
+
+
+async def test_a_slow_run_is_not_mistaken_for_a_dead_one(stack: Stack):
+    """The threshold is measured from the newest activity, not the start: a run that has
+    been going for hours but is still finishing steps must survive the sweep."""
+    async with stack.maker() as session:
+        workflow = Workflow(
+            user_id=stack.user.id,
+            title="Slow",
+            objective="A long task that is still moving.",
+            status="writing",
+        )
+        session.add(workflow)
+        await session.flush()
+        run = WorkflowRun(
+            workflow_id=workflow.id,
+            run_number=1,
+            trigger="initial",
+            status="writing",
+            budgets_json={},
+            created_at=datetime.now(UTC) - timedelta(hours=3),
+            started_at=datetime.now(UTC) - timedelta(hours=3),
+        )
+        session.add(run)
+        await session.flush()
+        session.add(
+            WorkflowStep(
+                run_id=run.id,
+                sequence=1,
+                step_key="writer.r0",
+                agent_name="writer",
+                status="running",
+                started_at=datetime.now(UTC) - timedelta(minutes=1),
+            )
+        )
+        await session.commit()
+
+        assert await fail_stale_runs(session, stale_after_seconds=1800) == []
+
+
+async def test_a_parked_run_is_never_stale(stack: Stack):
+    """Waiting for a person is not a stall, even after hours."""
+    async with stack.maker() as session:
+        workflow = Workflow(
+            user_id=stack.user.id,
+            title="Parked",
+            objective="Waiting on a decision.",
+            status="awaiting_approval",
+        )
+        session.add(workflow)
+        await session.flush()
+        run = WorkflowRun(
+            workflow_id=workflow.id,
+            run_number=1,
+            trigger="initial",
+            status="awaiting_approval",
+            budgets_json={},
+            checkpoint_json={"state": {}},
+            created_at=datetime.now(UTC) - timedelta(hours=5),
+            started_at=datetime.now(UTC) - timedelta(hours=5),
+        )
+        session.add(run)
+        await session.commit()
+
+        assert await fail_stale_runs(session, stale_after_seconds=1800) == []
 
 
 # --- ownership ------------------------------------------------------------
