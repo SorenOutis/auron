@@ -23,6 +23,7 @@ vi.mock('./lib/api', async () => {
       getRun: vi.fn(),
       getRunEvents: vi.fn(),
       fetchExport: vi.fn(),
+      exportUrl: vi.fn((id: string, format: string) => `/api/runs/${id}/export.${format}`),
       decideApproval: vi.fn(),
     },
   }
@@ -130,6 +131,9 @@ const RUN: RunDetail = {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // The workspace reads its view from the address bar; a hash left behind by the previous
+  // test would open a conversation this one never asked for.
+  window.history.replaceState(null, '', '/')
   Object.defineProperty(URL, 'createObjectURL', {
     configurable: true,
     value: vi.fn(() => 'blob:artifact'),
@@ -155,6 +159,50 @@ describe('App routing', () => {
 
     expect(await screen.findByRole('button', { name: 'Sign in' })).toBeTruthy()
     expect(screen.queryByText('What should we work through?')).toBeNull()
+  })
+
+  it('opens a conversation from a shared link', async () => {
+    mockedApi.me.mockResolvedValue(USER)
+    mockedApi.listWorkflows.mockResolvedValue({ items: [WORKFLOW], next_cursor: null })
+    window.location.hash = '#/chat/w1'
+
+    render(<App />)
+
+    expect(await screen.findByText(WORKFLOW.objective)).toBeTruthy()
+    await waitFor(() => expect(document.title).toBe('Computer networking · Auron'))
+  })
+
+  it('writes the open conversation into the address bar', async () => {
+    mockedApi.me.mockResolvedValue(USER)
+    mockedApi.listWorkflows.mockResolvedValue({ items: [WORKFLOW], next_cursor: null })
+
+    render(<App />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /^Computer networking/ }))
+    await waitFor(() => expect(window.location.hash).toBe('#/chat/w1'))
+  })
+
+  it('opens the full record from a link and returns to its conversation', async () => {
+    mockedApi.me.mockResolvedValue(USER)
+    mockedApi.listWorkflows.mockResolvedValue({ items: [WORKFLOW], next_cursor: null })
+    window.location.hash = '#/record/w1'
+
+    render(<App />)
+
+    const back = await screen.findByRole('button', { name: '← Back to conversation' })
+    expect(window.location.hash).toBe('#/record/w1')
+    fireEvent.click(back)
+    await waitFor(() => expect(window.location.hash).toBe('#/chat/w1'))
+  })
+
+  it('follows the address bar when the reader navigates by history', async () => {
+    mockedApi.me.mockResolvedValue(USER)
+
+    render(<App />)
+
+    expect(await screen.findByText('What should we work through?')).toBeTruthy()
+    window.location.hash = '#/providers'
+    expect(await screen.findByRole('heading', { name: 'Model providers' })).toBeTruthy()
   })
 
   it('shows the chat dashboard and the conversation sidebar when a session exists', async () => {

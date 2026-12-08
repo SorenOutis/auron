@@ -8,18 +8,20 @@ import { useAuth } from './features/auth/auth-context'
 import { LoginPage } from './features/auth/LoginPage'
 import { api } from './lib/api'
 import type { Workflow } from './lib/api'
+import { HOME, navigate, replaceRoute, useRoute } from './lib/router'
 import { DashboardPage } from './pages/DashboardPage'
 import { EvalsPage } from './pages/EvalsPage'
 import { ProviderSettingsPage } from './pages/ProviderSettingsPage'
 import { WorkflowPage } from './pages/WorkflowPage'
 
 function Workspace() {
-  const [view, setView] = useState<View>('dashboard')
+  //: The address bar is the navigation state: a conversation, a record, and a settings
+  //: page are all linkable, and back/forward need nothing from this component.
+  const route = useRoute()
   const [conversations, setConversations] = useState<Workflow[] | null>(null)
-  //: The chat and the full record are two views of one conversation. Holding the id in
-  //: the shell is what lets the sidebar keep its place while the record is open.
-  const [conversationId, setConversationId] = useState<string | null>(null)
-  const [openWorkflowId, setOpenWorkflowId] = useState<string | null>(null)
+
+  const conversationId = route.view === 'dashboard' ? route.conversationId : null
+  const openWorkflowId = route.view === 'workflow' ? route.workflowId : null
 
   const refreshConversations = useCallback(async () => {
     try {
@@ -42,58 +44,69 @@ function Workspace() {
       workflow,
       ...(current ?? []).filter((item) => item.id !== workflow.id),
     ])
-    setConversationId(workflow.id)
-    setView('dashboard')
+    navigate({ view: 'dashboard', conversationId: workflow.id })
   }
 
   const openRecord = (id: string) => {
-    setOpenWorkflowId(id)
-    setView('workflow')
+    navigate({ view: 'workflow', workflowId: id })
   }
 
   const deleteConversation = async (id: string) => {
     await api.deleteWorkflow(id)
     setConversations((current) => current?.filter((item) => item.id !== id) ?? null)
-    if (conversationId === id) setConversationId(null)
-    if (openWorkflowId === id) {
-      setOpenWorkflowId(null)
-      setView('dashboard')
+    // Leaving the address bar on a deleted conversation would make the next reload a 404.
+    if (conversationId === id || openWorkflowId === id) {
+      replaceRoute(HOME)
     }
   }
 
+  const navigateTo = (view: View) => {
+    if (view === 'providers') navigate({ view: 'providers' })
+    else if (view === 'evals') navigate({ view: 'evals' })
+    else navigate(HOME)
+  }
+
+  // A tab title is part of knowing where you are, and a page you can link to can be
+  // bookmarked under the wrong name instead.
+  useEffect(() => {
+    const openId = openWorkflowId ?? conversationId
+    const title = (conversations ?? []).find((item) => item.id === openId)?.title ?? null
+    if (route.view === 'providers') document.title = 'Model providers · Auron'
+    else if (route.view === 'evals') document.title = 'Evaluations · Auron'
+    else if (title !== null && route.view === 'workflow')
+      document.title = `${title} · Full record · Auron`
+    else if (title !== null) document.title = `${title} · Auron`
+    else if (route.view === 'workflow') document.title = 'Full record · Auron'
+    else document.title = 'Auron'
+  }, [route, conversationId, openWorkflowId, conversations])
+
   return (
     <AppShell
-      current={view}
-      onNavigate={setView}
+      current={route.view}
+      onNavigate={navigateTo}
       conversations={conversations}
-      activeConversationId={conversationId}
-      onOpenConversation={(id) => {
-        setConversationId(id)
-        setView('dashboard')
-      }}
+      activeConversationId={conversationId ?? openWorkflowId}
+      onOpenConversation={(id) => navigate({ view: 'dashboard', conversationId: id })}
       onDeleteConversation={deleteConversation}
-      onNewChat={() => {
-        setConversationId(null)
-        setView('dashboard')
-      }}
+      onNewChat={() => navigate(HOME)}
     >
-      {view === 'dashboard' && (
+      {route.view === 'dashboard' && (
         <DashboardPage
           conversationId={conversationId}
           conversations={conversations}
           onStartConversation={startConversation}
           onOpenRecord={openRecord}
-          onManageProviders={() => setView('providers')}
+          onManageProviders={() => navigate({ view: 'providers' })}
           onConversationsChanged={refreshConversations}
         />
       )}
-      {view === 'providers' && <ProviderSettingsPage />}
-      {view === 'evals' && <EvalsPage />}
-      {view === 'workflow' && openWorkflowId !== null && (
+      {route.view === 'providers' && <ProviderSettingsPage />}
+      {route.view === 'evals' && <EvalsPage />}
+      {route.view === 'workflow' && openWorkflowId !== null && (
         <WorkflowPage
           key={openWorkflowId}
           workflowId={openWorkflowId}
-          onBack={() => setView('dashboard')}
+          onBack={() => navigate({ view: 'dashboard', conversationId: openWorkflowId })}
         />
       )}
     </AppShell>
@@ -102,6 +115,10 @@ function Workspace() {
 
 function Routes() {
   const { status } = useAuth()
+
+  useEffect(() => {
+    if (status === 'anonymous') document.title = 'Sign in · Auron'
+  }, [status])
 
   if (status === 'loading') {
     return (

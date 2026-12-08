@@ -238,9 +238,10 @@ one.
 
 ### Known limitations of this release
 
-- **No deep links.** Navigation is component state, so `/providers` renders the default view
-  and a refresh returns to the dashboard. The nginx fallback exists and works; there is no
-  client router to use it yet.
+- **Links use the hash.** Conversations, records and settings pages are addressable
+  (`#/chat/<id>`, `#/record/<id>`, `#/providers`, `#/evals`) and back/forward work. A
+  `#` was chosen over path routing on purpose: a hash needs no server rewrite rule, so the
+  links already work behind any static host, including one that 404s on unknown paths.
 - **One API process.** The rate limiter and event bus are in-process. Two containers behind
   the same nginx would double the effective limits and split the stream.
 - **Migrations run on container start.** Fine for one instance; two starting at once would
