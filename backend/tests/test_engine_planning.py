@@ -1,0 +1,48 @@
+"""Pure planning and budget helpers, without a database or a model call."""
+
+from __future__ import annotations
+
+from app.core.settings import Settings
+from app.schemas.agent import Plan
+from app.workflows.engine import Budgets, planned_nodes
+
+
+def test_planned_nodes_follows_only_the_branches_the_plan_enabled():
+    assert planned_nodes(Plan()) == ["orchestrator", "research", "writer"]
+    assert planned_nodes(
+        Plan(include_analysis=True, include_fact_check=True, include_review=True)
+    ) == ["orchestrator", "research", "analysis", "writer", "fact_check", "review"]
+
+
+def test_budget_overrides_accept_only_known_positive_integers():
+    settings = Settings(_env_file=None)
+
+    budgets = Budgets.from_settings(
+        settings,
+        {
+            "max_steps": 3,
+            "max_tokens_per_workflow": 0,
+            "max_sources_per_run": -1,
+            "max_wallclock_seconds": "600",
+            "not_a_budget": 99,
+        },
+    )
+
+    assert budgets.max_steps == 3
+    # Rejected overrides keep the configured default instead of disabling the limit.
+    assert budgets.max_tokens_per_workflow == settings.max_tokens_per_workflow
+    assert budgets.max_sources_per_run == settings.max_sources_per_run
+    assert budgets.max_wallclock_seconds == settings.max_wallclock_seconds
+    assert "not_a_budget" not in budgets.as_dict()
+
+
+def test_budget_dict_carries_every_limit_the_engine_reads():
+    assert set(Budgets().as_dict()) == {
+        "max_steps",
+        "max_revision_rounds",
+        "max_step_retries",
+        "max_tokens_per_workflow",
+        "max_wallclock_seconds",
+        "max_sources_per_run",
+        "max_tokens_per_call",
+    }

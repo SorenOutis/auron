@@ -139,7 +139,7 @@ message is not a turn and is treated as an ordinary run of the workflow objectiv
 | `GET` | `/api/runs/{id}/events/replay` | **a bare list** of events, oldest first |
 | `GET` | `/api/runs/{id}/events` | SSE stream |
 | `POST` | `/api/runs/{id}/cancel` | 202; cancellation is cooperative |
-| `POST` | `/api/runs/{id}/approval` | 202; `{decision, note}` |
+| `POST` | `/api/runs/{id}/approval` | 202; `{decision, note, revision_draft_hash}` |
 | `GET` | `/api/runs/{id}/export?format=md\|json\|docx\|pdf\|pptx\|xlsx` | a document, not a JSON view |
 
 ### Export formats
@@ -194,15 +194,21 @@ data: {"id":"...","type":"step.started","created_at":"...","payload":{...}}
 ### Approval
 
 ```bash
+# draft_hash comes from GET /api/runs/$RUN while the run is awaiting approval.
 curl -s -X POST http://127.0.0.1:8000/api/runs/$RUN/approval \
   -H "Content-Type: application/json" \
-  -d '{"decision":"revise","note":"Add the 2026 compliance deadline."}'
+  -d "{\"decision\":\"revise\",\"note\":\"Add the 2026 compliance deadline.\",\"revision_draft_hash\":\"$DRAFT_HASH\"}"
 ```
 
 `approve` ships the stored draft unchanged. `revise` re-enters the writer with the note, and
 cannot exceed the plan's revision budget — it warns and delivers instead. `reject` fails the
-run with `human_rejected`. A `revise` or `reject` with no note is 422; a second decision on
-the same run is 409 `approval_not_pending`.
+run with `human_rejected`. A `revise` or `reject` with no note is 422.
+
+`revision_draft_hash` is required once the run has a draft: it must equal the `draft_hash`
+returned by `GET /api/runs/{id}`. Omitting it is 422 `validation_error`; naming a different
+draft is 409 `conflict`. This stops an open page, or a caller that never read the draft, from
+approving bytes it did not identify. A second decision on the same run is 409
+`approval_not_pending`.
 
 ## Evaluations
 

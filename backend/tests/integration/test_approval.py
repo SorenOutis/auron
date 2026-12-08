@@ -218,7 +218,11 @@ async def test_approving_delivers_the_draft_that_was_on_screen():
         approved_text = parked["run"]["final_output"]
         response = await parked["client"].post(
             f"/api/runs/{parked['run_id']}/approval",
-            json={"decision": "approve", "note": "Reads well; ship it."},
+            json={
+                "decision": "approve",
+                "note": "Reads well; ship it.",
+                "revision_draft_hash": parked["run"]["draft_hash"],
+            },
         )
         assert response.status_code == 202, response.text
         # approve and reject are finished before the response is built, so the body is the
@@ -257,7 +261,11 @@ async def test_requesting_a_revision_resumes_the_writer_with_the_human_note():
     async with parked_run(script(WriterOutput=[REVISED_WRITER_JSON])) as parked:
         response = await parked["client"].post(
             f"/api/runs/{parked['run_id']}/approval",
-            json={"decision": "revise", "note": "Say what the evidence does not cover."},
+            json={
+                "decision": "revise",
+                "note": "Say what the evidence does not cover.",
+                "revision_draft_hash": parked["run"]["draft_hash"],
+            },
         )
         assert response.status_code == 202, response.text
 
@@ -288,7 +296,11 @@ async def test_rejecting_fails_the_run_with_the_human_reason():
     async with parked_run() as parked:
         response = await parked["client"].post(
             f"/api/runs/{parked['run_id']}/approval",
-            json={"decision": "reject", "note": "This names a source it cannot cite."},
+            json={
+                "decision": "reject",
+                "note": "This names a source it cannot cite.",
+                "revision_draft_hash": parked["run"]["draft_hash"],
+            },
         )
         assert response.status_code == 202, response.text
         assert response.json()["run"]["status"] == "failed"
@@ -310,7 +322,11 @@ async def test_a_revision_request_without_a_note_is_refused():
     async with parked_run() as parked:
         response = await parked["client"].post(
             f"/api/runs/{parked['run_id']}/approval",
-            json={"decision": "revise", "note": "   "},
+            json={
+                "decision": "revise",
+                "note": "   ",
+                "revision_draft_hash": parked["run"]["draft_hash"],
+            },
         )
         assert response.status_code == 422, response.text
         assert response.json()["error_code"] == "validation_error"
@@ -329,6 +345,21 @@ async def test_a_decision_against_a_different_draft_is_refused():
         )
         assert response.status_code == 409, response.text
         assert response.json()["error_code"] == "conflict"
+
+        detail = (await parked["client"].get(f"/api/runs/{parked['run_id']}")).json()
+        assert detail["status"] == "awaiting_approval"
+        assert detail["approvals"] == []
+
+
+async def test_a_decision_without_the_draft_hash_is_refused():
+    """A decision must name the bytes it approves; otherwise it approves whatever is stored."""
+    async with parked_run() as parked:
+        response = await parked["client"].post(
+            f"/api/runs/{parked['run_id']}/approval",
+            json={"decision": "approve", "note": ""},
+        )
+        assert response.status_code == 422, response.text
+        assert response.json()["error_code"] == "validation_error"
 
         detail = (await parked["client"].get(f"/api/runs/{parked['run_id']}")).json()
         assert detail["status"] == "awaiting_approval"
@@ -367,7 +398,11 @@ async def test_a_second_decision_cannot_land_on_the_same_run():
     async with parked_run() as parked:
         first = await parked["client"].post(
             f"/api/runs/{parked['run_id']}/approval",
-            json={"decision": "approve", "note": ""},
+            json={
+                "decision": "approve",
+                "note": "",
+                "revision_draft_hash": parked["run"]["draft_hash"],
+            },
         )
         assert first.status_code == 202, first.text
 
@@ -424,7 +459,11 @@ async def test_recovery_leaves_a_parked_run_alone():
         # And it can still be decided after that "restart".
         decided = await parked["client"].post(
             f"/api/runs/{parked['run_id']}/approval",
-            json={"decision": "approve", "note": ""},
+            json={
+                "decision": "approve",
+                "note": "",
+                "revision_draft_hash": parked["run"]["draft_hash"],
+            },
         )
         assert decided.status_code == 202, decided.text
         assert decided.json()["run"]["status"] == "completed"
@@ -490,7 +529,11 @@ async def test_a_revision_is_refused_when_the_plan_budgeted_none():
     async with parked_run(budgeted_zero) as parked:
         response = await parked["client"].post(
             f"/api/runs/{parked['run_id']}/approval",
-            json={"decision": "revise", "note": "One more pass, please."},
+            json={
+                "decision": "revise",
+                "note": "One more pass, please.",
+                "revision_draft_hash": parked["run"]["draft_hash"],
+            },
         )
         assert response.status_code == 202, response.text
         # Still parked at response time: a revision re-enters the graph in the background.
@@ -511,7 +554,11 @@ async def test_both_exports_record_the_human_decision():
     async with parked_run() as parked:
         await parked["client"].post(
             f"/api/runs/{parked['run_id']}/approval",
-            json={"decision": "approve", "note": "Checked the figures myself."},
+            json={
+                "decision": "approve",
+                "note": "Checked the figures myself.",
+                "revision_draft_hash": parked["run"]["draft_hash"],
+            },
         )
 
         markdown = await parked["client"].get(f"/api/runs/{parked['run_id']}/export?format=md")
@@ -544,7 +591,11 @@ async def test_the_gate_opens_once_per_run():
         # the human is deciding whether that is good enough.
         response = await parked["client"].post(
             f"/api/runs/{parked['run_id']}/approval",
-            json={"decision": "revise", "note": "Add the coverage sentence."},
+            json={
+                "decision": "revise",
+                "note": "Add the coverage sentence.",
+                "revision_draft_hash": parked["run"]["draft_hash"],
+            },
         )
         assert response.status_code == 202, response.text
 

@@ -388,16 +388,23 @@ async def decide_approval(
     # The page may have been open while the draft changed underneath it. A decision that
     # names a different draft is refused rather than recorded against this one, because
     # the approval row is a claim about what the person actually read.
-    if (
-        revision_draft_hash is not None
-        and draft_hash is not None
-        and revision_draft_hash != draft_hash
-    ):
-        raise AuronError(
-            ErrorCode.CONFLICT,
-            "the draft changed since it was displayed; reload the run before deciding",
-            status_code=409,
-        )
+    #
+    # Naming *no* draft is just as bad once a run has one: it would let a client approve
+    # whatever happens to be in the checkpoint without ever seeing it. Parked runs always
+    # carry a hash (_pause_for_approval writes it), so require the caller to echo it.
+    if draft_hash is not None:
+        if revision_draft_hash is None:
+            raise AuronError(
+                ErrorCode.VALIDATION_ERROR,
+                "revision_draft_hash is required when deciding a parked draft",
+                status_code=422,
+            )
+        if revision_draft_hash != draft_hash:
+            raise AuronError(
+                ErrorCode.CONFLICT,
+                "the draft changed since it was displayed; reload the run before deciding",
+                status_code=409,
+            )
 
     session.add(
         WorkflowApproval(
