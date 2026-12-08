@@ -172,17 +172,24 @@ async def run_suite(
         active_judge = await default_judge(maker, user, settings)
 
     results: list[TaskResult] = []
-    for task in chosen:
-        result = await run_task(
-            task,
-            maker=maker,
-            user=user,
-            settings=settings,
-            judge=active_judge,
-        )
-        results.append(result)
-        if on_task is not None:
-            on_task(result)
+    # Only close a judge this function created; a caller-supplied judge belongs to
+    # the caller and may be reused across suites.
+    owned_judge = use_judge and judge is None and active_judge is not None
+    try:
+        for task in chosen:
+            result = await run_task(
+                task,
+                maker=maker,
+                user=user,
+                settings=settings,
+                judge=active_judge,
+            )
+            results.append(result)
+            if on_task is not None:
+                on_task(result)
+    finally:
+        if owned_judge and active_judge is not None:
+            await active_judge.aclose()
 
     report = EvalReport(
         label=label,

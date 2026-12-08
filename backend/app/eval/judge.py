@@ -43,6 +43,10 @@ class ModelJudge:
         self.provider = provider
         self.calls = 0
 
+    async def aclose(self) -> None:
+        """Release the provider client owned by this judge."""
+        await self.provider.aclose()
+
     async def verdict(
         self,
         task: GoldenTask,

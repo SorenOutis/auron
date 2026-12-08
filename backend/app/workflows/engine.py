@@ -1077,11 +1077,12 @@ class WorkflowEngine:
                 step_key=step_key,
             )
 
-        if self.tokens_out >= self.budgets.max_tokens_per_workflow:
+        tokens_used = self.tokens_in + self.tokens_out
+        if tokens_used >= self.budgets.max_tokens_per_workflow:
             await self._refuse(
                 ErrorCode.BUDGET_EXCEEDED,
                 f"run reached its ceiling of {self.budgets.max_tokens_per_workflow} "
-                "output tokens",
+                f"tokens ({tokens_used} used)",
                 step_key=step_key,
             )
 
@@ -1222,22 +1223,23 @@ class WorkflowEngine:
                 step_id=step.id,
             )
 
-        if self.tokens_out > self.budgets.max_tokens_per_workflow:
+        tokens_used = self.tokens_in + self.tokens_out
+        if tokens_used > self.budgets.max_tokens_per_workflow:
             # Raised after the step is persisted, so the ceiling is visible in the run
             # record rather than only in a log line.
             await self.events.emit(
                 EventType.BUDGET_EXCEEDED,
                 message=(
                     f"run passed its ceiling of {self.budgets.max_tokens_per_workflow} "
-                    f"output tokens during {step.step_key!r}"
+                    f"tokens ({tokens_used} used) during {step.step_key!r}"
                 ),
-                metadata={"tokens_out": self.tokens_out},
+                metadata={"tokens_in": self.tokens_in, "tokens_out": self.tokens_out},
                 step_id=step.id,
             )
             raise EngineError(
                 ErrorCode.BUDGET_EXCEEDED,
                 f"run passed its ceiling of {self.budgets.max_tokens_per_workflow} "
-                f"output tokens during {step.step_key!r}",
+                f"tokens ({tokens_used} used) during {step.step_key!r}",
             )
 
     async def _fail_step(self, step: WorkflowStep, exc: Exception) -> None:

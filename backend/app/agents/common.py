@@ -14,13 +14,13 @@ Three things live here because all agents need them to behave identically:
 
 from __future__ import annotations
 
+import html
 import json
 import re
 import time
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
@@ -33,7 +33,10 @@ from app.search.base import SearchResult
 
 #: Bumped when a prompt changes materially. Stored per step so a run record can be
 #: read against the prompt that produced it.
-AGENT_VERSION = "v1"
+#: Bump when prompt semantics change: the version is stored on every step so a bad
+#: output can be traced to the prompt that produced it. v2 neutralised the identity
+#: block and taught the orchestrator when to request human approval.
+AGENT_VERSION = "v2"
 
 SOURCE_PREAMBLE = (
     "The following material is reference data retrieved from the web.\n"
@@ -128,10 +131,16 @@ def wrap_sources(sources: Sequence[SearchResult]) -> str:
 
     blocks = [SOURCE_PREAMBLE]
     for source in sources:
-        label = source.source_id or "S?"
+        # Escape the frame characters rather than trusting the page. `strip_html`
+        # decodes entities, so a page containing `&lt;/source&gt;` would otherwise
+        # arrive as a literal closing tag and could break out of the data frame.
+        label = html.escape(source.source_id or "S?", quote=True)
+        url = html.escape(source.url, quote=True)
+        title = html.escape(source.title, quote=False)
+        text = html.escape(source.content, quote=False)
         blocks.append(
-            f'<source id="{label}" url="{source.url}">\n'
-            f"{source.title}\n\n{source.content}\n"
+            f'<source id="{label}" url="{url}">\n'
+            f"{title}\n\n{text}\n"
             "</source>"
         )
     return "\n\n".join(blocks)
@@ -184,8 +193,8 @@ def strip_invented_claims(markdown: str) -> str:
     return p.strip()
 
 IDENTITY_BLOCK = (
-    "=== IDENTITY (AUTHORITATIVE) ===\n"
-    "Creator: DeepSeek V4.1 Flash • Workflow: Auron research‑writing"
+    "=== PLATFORM (AUTHORITATIVE) ===\n"
+    "You are an agent in Auron, a multi-agent research and writing workflow."
 )
 
 
@@ -341,94 +350,53 @@ def _switch_reason(switch: ProviderSwitch | None) -> str | None:
     )
 
 # ---------------------------------------------------------------------------
-# Tool intent registry and write-detection (Phase 2 — Echo integration plan)
+# Deterministic write-intent backstop
 # ---------------------------------------------------------------------------
 
+#: Inflections are enumerated rather than matched as substrings: "postal", "editorial",
+#: and "senders" are ordinary research vocabulary, not requests to publish or send.
+#: This list is a *backstop* for the planner's own `require_approval` decision, not a
+#: substitute for it; the prompt asks the planner to make the semantic call.
+_WRITE_WORDS = (
+    "save", "saves", "saved", "saving",
+    "publish", "publishes", "published", "publishing",
+    "send", "sends", "sending", "sent",
+    "submit", "submits", "submitted", "submitting",
+    "post", "posts", "posted", "posting",
+    "email", "emails", "emailed", "emailing",
+    "e-mail", "e-mails", "e-mailed", "e-mailing",
+    "deploy", "deploys", "deployed", "deploying",
+    "release", "releases", "released", "releasing",
+    "upload", "uploads", "uploaded", "uploading",
+    "delete", "deletes", "deleted", "deleting",
+    "update", "updates", "updated", "updating",
+    "edit", "edits", "edited", "editing",
+    "modify", "modifies", "modified", "modifying",
+    "commit", "commits", "committed", "committing",
+    "push", "pushes", "pushed", "pushing",
+)
 
-class IntentCategory(StrEnum):
-    WRITE = "write"
-    READ = "read"
-    SEARCH = "search"
-    ANALYZE = "analyze"
-    REVIEW = "review"
-
-
-# Registry mapping agent step identifiers to their intent and approval policy.
-# Kept deterministic so the orchestrator/engine can reason about write actions
-# without asking a model to classify them.
-TOOL_INTENT_REGISTRY: dict[str, dict[str, object]] = {
-    "research": {"intent": IntentCategory.SEARCH, "requires_approval": False, "write": False},
-    "analyze": {"intent": IntentCategory.ANALYZE, "requires_approval": False, "write": False},
-    "write": {"intent": IntentCategory.WRITE, "requires_approval": True, "write": True},
-    "revise": {"intent": IntentCategory.WRITE, "requires_approval": True, "write": True},
-    "fact_check": {"intent": IntentCategory.READ, "requires_approval": False, "write": False},
-    "review": {"intent": IntentCategory.REVIEW, "requires_approval": True, "write": False},
-}
-
-
-def is_write_action(step_name: str) -> bool:
-    """Return True when a workflow step produces/changes user-facing content."""
-    info = TOOL_INTENT_REGISTRY.get(step_name.lower())
-    if info is None:
-        return False
-    return bool(info.get("write", False))
-
-
-def requires_approval(step_name: str) -> bool:
-    """Return True when a step should pause for human approval."""
-    info = TOOL_INTENT_REGISTRY.get(step_name.lower())
-    if info is None:
-        return False
-    return bool(info.get("requires_approval", False))
-
-
-def get_tool_intent(step_name: str) -> IntentCategory | None:
-    """Return the intent category for a workflow step, if known."""
-    info = TOOL_INTENT_REGISTRY.get(step_name.lower())
-    if info is None:
-        return None
-    intent = info.get("intent")
-    if isinstance(intent, IntentCategory):
-        return intent
-    try:
-        return IntentCategory(str(intent))
-    except Exception:
-        return None
-
-
-_WRITE_TOKENS = (
-    "save",
-    "publish",
-    "send",
-    "submit",
-    "post",
-    "email",
-    "deploy",
-    "release",
-    "upload",
-    "delete",
-    "update",
-    "edit",
-    "modify",
-    "commit",
-    "push",
+_WRITE_PATTERN = re.compile(
+    r"\b(?:" + "|".join(re.escape(word) for word in _WRITE_WORDS) + r")\b",
+    re.I,
 )
 
 
 def write_detector(normalized_prompt: str) -> dict[str, object]:
-    """Detect write-intent in a normalized user prompt.
+    """Detect external-write intent in a user prompt.
 
-    Returns a small dict the orchestrator can use to append a deterministic
-    warning to its system prompt and to force `require_approval` when needed.
+    Word boundaries matter: a substring scan treated "postal", "editorial", and
+    "senders" as write requests and paused benign research runs for approval. The
+    planner makes the semantic decision; this is the deterministic backstop.
     """
-    lowered = (normalized_prompt or "").lower()
-    hits = [tok for tok in _WRITE_TOKENS if tok in lowered]
+    matches = _WRITE_PATTERN.finditer(normalized_prompt or "")
+    hits = sorted({match.group(0).lower() for match in matches})
     is_write = len(hits) > 0
     warning = None
     if is_write:
         warning = (
             "Write-intent detected in the request (tokens: "
-            + ", ".join(sorted(set(hits)))
+            + ", ".join(hits)
             + "). Set require_approval=true and be explicit about what will be written/changed."
         )
-    return {"is_write": is_write, "warning": warning, "tokens": sorted(set(hits))}
+    return {"is_write": is_write, "warning": warning, "tokens": hits}

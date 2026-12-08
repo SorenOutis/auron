@@ -43,6 +43,7 @@ from app.workflows.states import (
     REVIEW_VERDICTS,
     RUN_STATUSES,
     STEP_STATUSES,
+    TERMINAL_STATUSES,
     TRIGGERS,
     WORKFLOW_STATUSES,
 )
@@ -52,6 +53,14 @@ def _in_clause(column: str, values: tuple[str, ...]) -> str:
     """Build `column IN ('a', 'b')` from the enum so the CHECK cannot drift."""
     joined = ", ".join(f"'{value}'" for value in values)
     return f"{column} IN ({joined})"
+
+
+#: `TERMINAL_STATUSES` is a frozenset, so derive the SQL order from the ordered enum.
+#: An unstable predicate string would make Alembic report the same index as drift.
+_TERMINAL_VALUES = {status.value for status in TERMINAL_STATUSES}
+_TERMINAL_STATUS_LIST = ", ".join(
+    f"'{value}'" for value in RUN_STATUSES if value in _TERMINAL_VALUES
+)
 
 
 class Workflow(Base):
@@ -209,6 +218,16 @@ class WorkflowRun(Base):
         ),
         # The orphan sweep looks for non-terminal runs, which is a scan of this column.
         Index("ix_workflow_runs_status", "status"),
+        # At most one live run per workflow. The service also checks this, but a
+        # check-then-insert is not a constraint; two tabs or two API workers can both
+        # pass it. `awaiting_approval` counts as live: a parked run still owns its
+        # checkpoint and must not be shadowed by a second run.
+        Index(
+            "uq_workflow_runs_one_active",
+            "workflow_id",
+            unique=True,
+            postgresql_where=text(f"status NOT IN ({_TERMINAL_STATUS_LIST})"),
+        ),
     )
 
 

@@ -10,7 +10,7 @@ from __future__ import annotations
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.schema import CreateIndex, CreateTable
 
-from app.db.models import ProviderConfig, User
+from app.db.models import ProviderConfig, User, WorkflowRun
 
 
 def compile_table(table) -> str:
@@ -47,3 +47,17 @@ def test_default_provider_is_unique_per_user_via_partial_index():
     assert "UNIQUE INDEX" in sql
     assert "(user_id)" in sql
     assert "WHERE is_default" in sql
+
+
+def test_one_active_run_per_workflow_via_partial_index():
+    indexes = {index.name: index for index in WorkflowRun.__table__.indexes}
+    index = indexes["uq_workflow_runs_one_active"]
+
+    sql = str(CreateIndex(index).compile(dialect=postgresql.dialect()))
+
+    assert "UNIQUE INDEX" in sql
+    assert "(workflow_id)" in sql
+    assert "WHERE status NOT IN" in sql
+    # A parked run is live: it owns the checkpoint a person is about to decide on.
+    assert "'awaiting_approval'" not in sql
+    assert "'completed'" in sql

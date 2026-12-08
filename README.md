@@ -56,7 +56,7 @@ deployable release with documentation.
 | Production Compose file, Dockerfiles, nginx config | Done — see the caveat below |
 | Architecture, API, configuration, deployment, evaluation docs | Done |
 
-**Backend:** 357 offline tests + 111 live-database integration tests pass.
+**Backend:** 367 offline tests + 112 live-database integration tests pass.
 **Frontend:** 80 component tests pass, TypeScript build clean.
 Neither suite touches the network.
 
@@ -279,9 +279,9 @@ password: auron-dev-password
 Tests:
 
 ```bash
-cd backend  && uv run pytest                # 130 tests, offline, no database required
-cd backend  && uv run pytest -m integration # 19 tests against the live PostgreSQL
-cd frontend && npm test                     # 18 component tests (vitest + jsdom)
+cd backend  && uv run pytest                # 367 tests, offline, no database required
+cd backend  && uv run pytest -m integration # 112 tests against the live PostgreSQL
+cd frontend && npm test                     # 80 component tests (vitest + jsdom)
 cd frontend && npm run build                # tsc -b + vite build
 cd backend  && uv run alembic upgrade head --sql   # render migrations without a database
 ```
@@ -314,7 +314,7 @@ docs/                            architecture, API, configuration, deployment, e
 backend/
   Dockerfile                     uv sync --locked, non-root, migrations then uvicorn
   docker/entrypoint.sh           alembic upgrade head, then exec
-  alembic/versions/              0001 initial … 0006 eval_reports
+  alembic/versions/              0001 initial … 0009 one_active_run
   app/
     agents/                      orchestrator, researcher, analyst, writer,
                                  fact_checker (2 stages), reviewer, common
