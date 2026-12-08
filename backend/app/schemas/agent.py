@@ -18,13 +18,26 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_serializer
+from pydantic.json_schema import SkipJsonSchema
 
 OutputFormat = Literal["markdown"]
 
 #: Node selectors a plan may authorise. Anything not in this tuple is masked by the
 #: engine before the graph routes on it (plan 5.1: blast radius is one boolean branch).
 PLANNABLE_NODES: tuple[str, ...] = ("analysis", "fact_check", "review")
+
+#: The closed vocabulary of actions a plan may name. It includes the mandatory research
+#: step so a policy reads as a complete answer to "what may this run do", not as a list of
+#: optional extras whose absence is ambiguous.
+ActionName = Literal["research", "analysis", "fact_check", "review"]
+
+#: The policy every run starts with. Shrinking it is the server's decision — there is no
+#: per-workflow source for that yet — and never the planner's, which is why the field is
+#: hidden from the schema the model fills and overwritten after parsing.
+DEFAULT_ALLOWED_ACTIONS: frozenset[ActionName] = frozenset(
+    {"research", "analysis", "fact_check", "review"}
+)
 
 
 class Plan(BaseModel):
@@ -51,6 +64,14 @@ class Plan(BaseModel):
     include_review: bool = Field(
         default=False, description="Whether the draft should be reviewed before completion"
     )
+    #: Which branches this run may execute. Server-owned and deliberately absent from the
+    #: planner's JSON schema: a model that could widen its own permissions would not be
+    #: constrained by a policy. The engine masks any branch outside this set and records
+    #: why, so a plan can be accepted and still run less than it asked for.
+    allowed_actions: SkipJsonSchema[frozenset[ActionName]] = Field(
+        default_factory=lambda: DEFAULT_ALLOWED_ACTIONS,
+        description="Optional branches this run is permitted to execute.",
+    )
     require_approval: bool = Field(
         default=False,
         description=(
@@ -62,6 +83,11 @@ class Plan(BaseModel):
     output_format: OutputFormat = "markdown"
     max_revision_rounds: int = Field(default=2, ge=0, le=5)
     notes: str = Field(default="", description="Why these choices were made")
+
+    @field_serializer("allowed_actions")
+    def _allowed_actions_as_list(self, value: frozenset[ActionName]) -> list[str]:
+        """JSON has no sets, and the plan is stored in one. Sorted for a stable record."""
+        return sorted(value)
 
 
 #: Used when planning fails validation. Plan 5.1 calls for the *default full plan*: if

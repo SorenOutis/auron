@@ -187,8 +187,14 @@ export function WorkflowPage({
     openRun,
   } = useRunMonitor(workflowId)
 
+  //: The hash is sent back with the decision: it is the server's proof that the person
+  //: decided on the draft that is still parked there.
+  const draftHash = run?.draft_hash ?? null
+  const draftPreview = run?.draft_preview ?? null
+  const draftExcerpt =
+    typeof draftPreview?.excerpt === 'string' ? draftPreview.excerpt : null
   const decide = async (decision: ApprovalDecision) => {
-    await decideRun(decision, approvalNote.trim())
+    await decideRun(decision, approvalNote.trim(), draftHash)
     setApprovalNote('')
   }
 
@@ -338,6 +344,34 @@ export function WorkflowPage({
               The plan asked for a person to sign this off, so the run is parked here with its
               draft, sources, and findings intact. Nothing is delivered until you decide.
             </p>
+
+            {draftHash !== null && (
+              <details className="mt-3 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3 py-2">
+                <summary className="cursor-pointer text-[11px] font-medium text-ink-400">
+                  The draft this decision covers
+                  <span className="ml-2 font-mono text-[10px] font-normal text-ink-600">
+                    sha256 {draftHash.slice(0, 12)}…
+                  </span>
+                </summary>
+                {draftPreview !== null && (
+                  <p className="mt-2 text-[11px] text-ink-500">
+                    {draftPreview.words.toLocaleString()} words ·{' '}
+                    {draftPreview.characters.toLocaleString()} characters · round{' '}
+                    {draftPreview.round}
+                  </p>
+                )}
+                {draftExcerpt !== null && (
+                  <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-black/20 p-2.5 text-[11px] leading-relaxed text-ink-400">
+                    {draftExcerpt}
+                  </pre>
+                )}
+                <p className="mt-2 text-[10.5px] leading-relaxed text-ink-600">
+                  The hash travels with your decision. If the draft changes while this page is
+                  open, the decision is refused rather than recorded against a draft you never
+                  read.
+                </p>
+              </details>
+            )}
 
             <label
               htmlFor="approval-note"

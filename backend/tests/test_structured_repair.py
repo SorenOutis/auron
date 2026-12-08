@@ -18,7 +18,8 @@ from app.core.errors import ErrorCode
 from app.providers.base import ErrorClass
 from app.providers.fake import FakeProvider
 from app.providers.resolver import ProviderResolver
-from app.schemas.agent import Plan
+from app.schemas.agent import DEFAULT_ALLOWED_ACTIONS, Plan
+from app.workflows.engine import mask_plan
 
 
 class Verdict(BaseModel):
@@ -250,6 +251,63 @@ async def test_plan_revision_rounds_are_clamped_to_the_budget():
 
     assert result.output.max_revision_rounds == 1
     assert any("revision rounds" in warning for warning in result.warnings)
+
+
+async def test_the_planner_cannot_widen_its_own_action_policy():
+    """A plan may ask for branches; it may not decide which ones it is allowed to take."""
+    payload = json.loads(valid_plan_json())
+    # The field is not in the schema the model is shown, but a reply can still carry it.
+    payload["allowed_actions"] = []
+    resolver_obj, provider = resolver(json.dumps(payload))
+
+    result = await plan_workflow(
+        resolver_obj,
+        objective="Compare nitrate treatment options for Riverdale.",
+        instructions=None,
+        revision_round_limit=2,
+        max_tokens=500,
+    )
+
+    assert result.output.allowed_actions == DEFAULT_ALLOWED_ACTIONS
+    # The boundary is stated in the prompt as well as enforced after parsing.
+    system = provider.calls[0]["messages"][0]["content"]
+    assert (
+        "Actions permitted for this run: analysis, fact_check, research, review." in system
+    )
+
+
+def test_a_branch_outside_the_action_policy_is_masked_with_a_warning():
+    """The plan keeps its request; the run drops it and says the policy refused it."""
+    plan = Plan(
+        include_analysis=True,
+        include_fact_check=True,
+        include_review=True,
+        allowed_actions=frozenset({"research", "analysis"}),
+    )
+
+    masked, warnings = mask_plan(plan)
+
+    assert masked.include_analysis is True
+    assert masked.include_fact_check is False
+    assert masked.include_review is False
+    # The policy is not rewritten by masking: the record still shows what was permitted.
+    assert masked.allowed_actions == frozenset({"research", "analysis"})
+    assert warnings == [
+        "the plan selected fact_check, review, which the run's action policy does not "
+        "allow; skipped"
+    ]
+
+
+def test_the_action_policy_is_server_owned_and_json_safe():
+    """The planner never sees the field, and the stored plan carries a list, not a set."""
+    assert "allowed_actions" not in Plan.model_json_schema()["properties"]
+    assert Plan().allowed_actions == DEFAULT_ALLOWED_ACTIONS
+    assert Plan().model_dump()["allowed_actions"] == [
+        "analysis",
+        "fact_check",
+        "research",
+        "review",
+    ]
 
 
 @pytest.mark.parametrize(

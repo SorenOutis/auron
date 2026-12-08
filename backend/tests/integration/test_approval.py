@@ -12,6 +12,7 @@ extra `Plan` reply — which is how "the gate is a resume, not a rerun" is check
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import uuid
 from collections.abc import AsyncIterator
@@ -181,6 +182,15 @@ async def test_a_run_parks_at_the_gate_instead_of_finishing():
             assert run["approvals"] == []
             assert run["completed_at"] is None
             assert run["final_output"], "the parked draft must be readable"
+            # The gate pins the draft: the hash names exactly the text on screen, and the
+            # preview carries the size the approval card shows without a second fetch.
+            assert run["draft_hash"] == hashlib.sha256(
+                run["final_output"].encode("utf-8")
+            ).hexdigest()
+            preview = run["draft_preview"]
+            assert preview["characters"] == len(run["final_output"])
+            assert preview["words"] == len(run["final_output"].split())
+            assert preview["excerpt"] == run["final_output"][:400]
             # Verification ran before the gate: a person decides with findings in hand.
             assert [review["verdict"] for review in run["reviews"]] == ["approve"]
 
@@ -308,6 +318,48 @@ async def test_a_revision_request_without_a_note_is_refused():
         detail = (await parked["client"].get(f"/api/runs/{parked['run_id']}")).json()
         assert detail["status"] == "awaiting_approval"
         assert detail["approvals"] == []
+
+
+async def test_a_decision_against_a_different_draft_is_refused():
+    """A page left open while the draft changed must not approve the new one."""
+    async with parked_run() as parked:
+        response = await parked["client"].post(
+            f"/api/runs/{parked['run_id']}/approval",
+            json={"decision": "approve", "note": "", "revision_draft_hash": "0" * 64},
+        )
+        assert response.status_code == 409, response.text
+        assert response.json()["error_code"] == "conflict"
+
+        detail = (await parked["client"].get(f"/api/runs/{parked['run_id']}")).json()
+        assert detail["status"] == "awaiting_approval"
+        assert detail["approvals"] == []
+
+
+async def test_the_decision_records_the_hash_that_was_on_screen():
+    """The row is a claim about what the person read, so both hashes are stored."""
+    async with parked_run() as parked:
+        response = await parked["client"].post(
+            f"/api/runs/{parked['run_id']}/approval",
+            json={
+                "decision": "approve",
+                "note": "",
+                "revision_draft_hash": parked["run"]["draft_hash"],
+            },
+        )
+        assert response.status_code == 202, response.text
+
+        async with parked["stack"].maker() as session:
+            row = (
+                await session.execute(
+                    select(WorkflowApproval).where(
+                        WorkflowApproval.run_id == uuid.UUID(parked["run_id"])
+                    )
+                )
+            ).scalar_one()
+
+        assert row.draft_hash == parked["run"]["draft_hash"]
+        assert row.revision_draft_hash == parked["run"]["draft_hash"]
+        assert row.draft_preview["characters"] == len(parked["run"]["final_output"])
 
 
 async def test_a_second_decision_cannot_land_on_the_same_run():

@@ -327,6 +327,7 @@ async def decide_approval(
     decision: str,
     note: str,
     settings: Settings,
+    revision_draft_hash: str | None = None,
 ) -> tuple[WorkflowRun, asyncio.Task[None]]:
     """Record a human decision and continue the run from its checkpoint.
 
@@ -362,6 +363,23 @@ async def decide_approval(
 
     checkpoint = run.checkpoint_json or {}
     round_number = int((checkpoint.get("state") or {}).get("round") or 0)
+    draft_hash = checkpoint.get("draft_hash")
+    draft_preview = checkpoint.get("draft_preview")
+
+    # The page may have been open while the draft changed underneath it. A decision that
+    # names a different draft is refused rather than recorded against this one, because
+    # the approval row is a claim about what the person actually read.
+    if (
+        revision_draft_hash is not None
+        and draft_hash is not None
+        and revision_draft_hash != draft_hash
+    ):
+        raise AuronError(
+            ErrorCode.CONFLICT,
+            "the draft changed since it was displayed; reload the run before deciding",
+            status_code=409,
+        )
+
     session.add(
         WorkflowApproval(
             run_id=run.id,
@@ -369,6 +387,9 @@ async def decide_approval(
             decision=decision,
             note=note,
             round=round_number,
+            draft_hash=draft_hash,
+            draft_preview=draft_preview,
+            revision_draft_hash=revision_draft_hash,
         )
     )
     try:

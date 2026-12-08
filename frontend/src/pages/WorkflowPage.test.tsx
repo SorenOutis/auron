@@ -553,6 +553,35 @@ describe('WorkflowPage', () => {
     expect((revise as HTMLButtonElement).disabled).toBe(false)
   })
 
+  it('shows the draft hash and preview, and sends the hash with the decision', async () => {
+    const hash = 'a'.repeat(64)
+    mockedApi.getRun.mockResolvedValue({
+      ...RUN,
+      status: 'awaiting_approval',
+      awaiting_approval: true,
+      draft_hash: hash,
+      draft_preview: {
+        characters: 42,
+        words: 7,
+        excerpt: '# Draft\n\nA paragraph. [S1]',
+        round: 0,
+      },
+    })
+    mockedApi.decideApproval.mockResolvedValue({ run: RUN, recorded: true })
+    mockedApi.getWorkflow.mockResolvedValue(WORKFLOW)
+
+    render(<WorkflowPage workflowId="w1" />)
+
+    expect(await screen.findByText(`sha256 ${hash.slice(0, 12)}…`)).toBeTruthy()
+    expect(screen.getByText(/7 words/)).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Approve and deliver' }))
+
+    await waitFor(() => {
+      expect(mockedApi.decideApproval).toHaveBeenCalledWith('r1', 'approve', '', hash)
+    })
+  })
+
   it('sends the decision and the note, then reloads the run', async () => {
     mockedApi.getRun.mockResolvedValue({
       ...RUN,
@@ -575,6 +604,7 @@ describe('WorkflowPage', () => {
         'r1',
         'reject',
         'Name the source you could not cite.',
+        null,
       )
     })
     // Reloaded rather than assumed: approve and reject finish on the server, a revision

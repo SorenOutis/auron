@@ -201,12 +201,12 @@ export function useRunMonitor(workflowId: string | null) {
   }, [run, loadRun])
 
   const decide = useCallback(
-    async (decision: ApprovalDecision, note: string) => {
+    async (decision: ApprovalDecision, note?: string, draftHash?: string | null) => {
       if (run === null) return
       setDeciding(true)
       setError(null)
       try {
-        await api.decideApproval(run.id, decision, note)
+        await api.decideApproval(run.id, decision, note ?? "", draftHash)
         // The run may already be finished (approve, reject) or about to resume (revise),
         // so read it again rather than assuming a status.
         await loadRun(run.id)

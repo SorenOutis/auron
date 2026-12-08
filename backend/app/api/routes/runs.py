@@ -108,6 +108,8 @@ async def get_run(run_id: uuid.UUID, user: CurrentUser, session: DbSession) -> R
         **RunSummaryOut.model_validate(run).model_dump(),
         plan_json=run.plan_json,
         final_output=run.final_output,
+        draft_hash=(run.checkpoint_json or {}).get("draft_hash"),
+        draft_preview=(run.checkpoint_json or {}).get("draft_preview"),
         steps=[StepOut.model_validate(step) for step in steps],
         sources=[SourceOut.model_validate(source) for source in sources],
         findings=[FindingOut(**finding) for finding in (run.findings_json or [])],
@@ -128,6 +130,8 @@ async def get_run(run_id: uuid.UUID, user: CurrentUser, session: DbSession) -> R
                 note=approval.note,
                 round=approval.round,
                 created_at=approval.created_at,
+                draft_hash=approval.draft_hash,
+                draft_preview=approval.draft_preview,
             )
             for approval in approvals
         ],
@@ -189,6 +193,7 @@ async def decide_approval(
         decision=payload.decision,
         note=payload.note,
         settings=settings,
+        revision_draft_hash=payload.revision_draft_hash,
     )
     if payload.decision in ("approve", "reject"):
         # Both end the run without touching a model, so waiting here is cheap and the
@@ -388,6 +393,7 @@ def _run_payload(
         # Part of the run, not just of the detail view: an export has to be able to say
         # whether the text it is about to print has been approved yet.
         "awaiting_approval": run.status == RunStatus.AWAITING_APPROVAL.value,
+        "draft_hash": (run.checkpoint_json or {}).get("draft_hash"),
         "plan_json": run.plan_json,
         "warnings": warnings,
         "citation_report": citation_report,
