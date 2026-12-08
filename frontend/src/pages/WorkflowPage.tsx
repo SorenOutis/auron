@@ -5,7 +5,14 @@ import { ExportLinks } from '../components/ExportLinks'
 import { Markdown } from '../components/Markdown'
 import { RunProgress } from '../components/RunProgress'
 import { useRunMonitor } from '../features/runs/useRunMonitor'
-import type { ApprovalDecision, RunDetail, RunEvent, RunStatus, WorkflowStep } from '../lib/api'
+import type {
+  ApprovalDecision,
+  DraftDiffLineKind,
+  RunDetail,
+  RunEvent,
+  RunStatus,
+  WorkflowStep,
+} from '../lib/api'
 import { isActiveStatus } from '../lib/status'
 
 // The button says "Approve"; the record says what happened.
@@ -34,6 +41,12 @@ function statusTone(status: RunStatus): { glyph: string; tone: string; label: st
     return { glyph: 'glyph-idle', tone: 'text-ink-400', label: 'cancelled' }
   if (status === 'draft') return { glyph: 'glyph-idle', tone: 'text-ink-400', label: 'not run yet' }
   return { glyph: 'glyph-warn', tone: 'text-ochre', label: status.replace(/_/g, ' ') }
+}
+
+function diffLineTone(kind: DraftDiffLineKind): string {
+  if (kind === 'added') return 'bg-moss/[0.07] text-moss'
+  if (kind === 'removed') return 'bg-rust/[0.07] text-rust'
+  return 'text-ink-500'
 }
 
 function formatWhen(value: string | null): string {
@@ -193,6 +206,7 @@ export function WorkflowPage({
   const draftPreview = run?.draft_preview ?? null
   const draftExcerpt =
     typeof draftPreview?.excerpt === 'string' ? draftPreview.excerpt : null
+  const draftDiff = draftPreview?.diff ?? null
   const decide = async (decision: ApprovalDecision) => {
     await decideRun(decision, approvalNote.trim(), draftHash)
     setApprovalNote('')
@@ -359,6 +373,49 @@ export function WorkflowPage({
                     {draftPreview.characters.toLocaleString()} characters · round{' '}
                     {draftPreview.round}
                   </p>
+                )}
+                {draftDiff !== null && draftDiff.lines.length > 0 && (
+                  <div className="mt-3">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <p className="text-[10.5px] font-medium text-ink-400">
+                        Changed since round {draftDiff.from_round}
+                      </p>
+                      <p className="font-mono text-[10px] text-ink-600">
+                        <span className="text-moss">+{draftDiff.added}</span>{' '}
+                        <span className="text-rust">−{draftDiff.removed}</span>
+                      </p>
+                    </div>
+                    <ol
+                      aria-label="Changes since the previous draft"
+                      className="mt-1.5 overflow-hidden rounded-lg border border-white/[0.07] bg-black/20"
+                    >
+                      {draftDiff.lines.map((line, index) => (
+                        <li
+                          key={`${index}-${line.kind}`}
+                          className={'flex gap-2 px-2 py-0.5 font-mono text-[10.5px] leading-relaxed ' + diffLineTone(line.kind)}
+                        >
+                          <span className="sr-only">
+                            {line.kind === 'added'
+                              ? 'Added: '
+                              : line.kind === 'removed'
+                                ? 'Removed: '
+                                : 'Unchanged: '}
+                          </span>
+                          <span aria-hidden="true" className="w-2 shrink-0 select-none">
+                            {line.kind === 'added' ? '+' : line.kind === 'removed' ? '−' : ' '}
+                          </span>
+                          <span className="min-w-0 whitespace-pre-wrap break-words">
+                            {line.text || ' '}
+                          </span>
+                        </li>
+                      ))}
+                    </ol>
+                    {draftDiff.truncated && (
+                      <p className="mt-1.5 text-[10px] text-ink-600">
+                        Only the first changes are shown. Open the draft below to read the rest.
+                      </p>
+                    )}
+                  </div>
                 )}
                 {draftExcerpt !== null && (
                   <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-black/20 p-2.5 text-[11px] leading-relaxed text-ink-400">

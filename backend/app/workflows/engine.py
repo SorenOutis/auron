@@ -57,6 +57,7 @@ from app.schemas.agent import (
     WriterOutput,
 )
 from app.search.base import SearchProvider, SearchResult
+from app.workflows.draft_diff import DraftDiff, build_draft_diff
 from app.workflows.events import EventRecorder
 from app.workflows.states import (
     TERMINAL_STATUSES,
@@ -233,6 +234,9 @@ class GraphState(TypedDict, total=False):
     #: state, so the fact check and the review were silently reading the draft from the run
     #: row instead. That worked until a checkpoint had to come back out of the database.
     draft: str
+    #: What changed in this draft since the previous round, when there was one. Kept in
+    #: the state so the approval preview can show the delta without a second query.
+    revision_diff: DraftDiff
     #: Everything the fact check said about the current draft.
     findings: list[Finding]
     review: ReviewOutput
@@ -388,7 +392,7 @@ class WorkflowEngine:
             state["sources"] = [SearchResult.model_validate(item) for item in raw["sources"]]
         if raw.get("findings") is not None:
             state["findings"] = [Finding.model_validate(item) for item in raw["findings"]]
-        for key in ("draft", "round", "reviewed_round", "revision_notes"):
+        for key in ("draft", "round", "reviewed_round", "revision_notes", "revision_diff"):
             if raw.get(key) is not None:
                 state[key] = raw[key]  # type: ignore[literal-required]
         return state
@@ -406,12 +410,15 @@ class WorkflowEngine:
 
         self.run.checkpoint_json = self._checkpoint(merged)
         self.run.checkpoint_json["draft_hash"] = draft_hash
-        self.run.checkpoint_json["draft_preview"] = {
+        preview: dict[str, Any] = {
             "characters": len(draft_markdown),
             "words": len(draft_markdown.split()),
             "excerpt": draft_markdown[:400],
             "round": merged.get("round", 0),
         }
+        if merged.get("revision_diff"):
+            preview["diff"] = merged["revision_diff"]
+        self.run.checkpoint_json["draft_preview"] = preview
 
         # The status and the event that explains it are committed together. Written as two
         # transactions, a client polling the run could see `awaiting_approval` and find no
@@ -804,6 +811,7 @@ class WorkflowEngine:
         sources = state.get("sources") or []
         round_number = state.get("round", 0)
         revision_notes = state.get("revision_notes") or []
+        previous_draft = state.get("draft") or ""
         assert plan is not None and research_output is not None
 
         step_key = f"writer.r{round_number}"
@@ -858,7 +866,17 @@ class WorkflowEngine:
             },
         )
         await self.session.commit()
-        return {"draft": markdown}
+        result_state: GraphState = {"draft": markdown}
+        if round_number > 0:
+            diff = build_draft_diff(
+                previous_draft,
+                markdown,
+                from_round=round_number - 1,
+                to_round=round_number,
+            )
+            if diff is not None:
+                result_state["revision_diff"] = diff
+        return result_state
 
     async def _fact_check_node(self, state: GraphState) -> GraphState:
         await self._gate("fact_check")

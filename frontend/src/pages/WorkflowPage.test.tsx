@@ -583,6 +583,43 @@ describe('WorkflowPage', () => {
     })
   })
 
+  it('shows what changed since the previous draft round', async () => {
+    mockedApi.getRun.mockResolvedValue({
+      ...RUN,
+      status: 'awaiting_approval',
+      awaiting_approval: true,
+      draft_hash: 'b'.repeat(64),
+      draft_preview: {
+        characters: 82,
+        words: 12,
+        excerpt: '# Nitrate\n\nAverage nitrate was 4.1 mg/L.',
+        round: 1,
+        diff: {
+          from_round: 0,
+          to_round: 1,
+          added: 1,
+          removed: 1,
+          truncated: false,
+          lines: [
+            { kind: 'context', text: '# Nitrate' },
+            { kind: 'removed', text: 'Average nitrate was 4.1 mg/L.' },
+            { kind: 'added', text: 'Average nitrate was 4.1 mg/L, below the limit.' },
+          ],
+        },
+      },
+    })
+
+    render(<WorkflowPage workflowId="w1" />)
+
+    expect(await screen.findByText('Changed since round 0')).toBeTruthy()
+    expect(screen.getByText('+1')).toBeTruthy()
+    expect(screen.getByText('−1')).toBeTruthy()
+    expect(
+      screen.getByRole('list', { name: 'Changes since the previous draft' }),
+    ).toBeTruthy()
+    expect(screen.getByText('Average nitrate was 4.1 mg/L, below the limit.')).toBeTruthy()
+  })
+
   it('sends the decision and the note, then reloads the run', async () => {
     mockedApi.getRun.mockResolvedValue({
       ...RUN,

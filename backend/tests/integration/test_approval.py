@@ -212,6 +212,43 @@ async def test_a_run_parks_at_the_gate_instead_of_finishing():
             assert row.checkpoint_json["steps_run"] == 6
 
 
+async def test_a_reviewer_revision_reaches_the_gate_with_the_delta():
+    """The person deciding the revised draft can see what changed since round zero."""
+    scripted = script(
+        ReviewOutput=[REVISE_JSON, REVIEW_APPROVE_JSON],
+        WriterOutput=[DEFAULT_SCRIPT["WriterOutput"], REVISED_WRITER_JSON],
+    )
+    async with parked_run(scripted) as parked:
+        preview = parked["run"]["draft_preview"]
+        assert preview["round"] == 1
+        diff = preview["diff"]
+        assert diff["from_round"] == 0
+        assert diff["to_round"] == 1
+        assert diff["added"] >= 1
+        assert diff["removed"] >= 1
+        assert {line["kind"] for line in diff["lines"]} == {"added", "removed", "context"}
+        assert any("treatment costs" in line["text"] for line in diff["lines"])
+
+        decided = await parked["client"].post(
+            f"/api/runs/{parked['run_id']}/approval",
+            json={
+                "decision": "approve",
+                "note": "",
+                "revision_draft_hash": parked["run"]["draft_hash"],
+            },
+        )
+        assert decided.status_code == 202, decided.text
+        assert decided.json()["run"]["status"] == "completed"
+
+        async with parked["stack"].maker() as session:
+            row = await session.scalar(
+                select(WorkflowApproval).where(
+                    WorkflowApproval.run_id == uuid.UUID(parked["run_id"])
+                )
+            )
+        assert row.draft_preview["diff"] == diff
+
+
 async def test_approving_delivers_the_draft_that_was_on_screen():
     """Approval must not regenerate anything: the text approved is the text delivered."""
     async with parked_run() as parked:
