@@ -51,7 +51,7 @@ curl -s http://127.0.0.1:8000/api/health
 ```
 
 ```json
-{"status":"ok","version":"0.1.0","checks":{"database":{"ok":true,"detail":"connection established"}}}
+{"status":"ok","version":"0.2.0","checks":{"database":{"ok":true,"detail":"connection established"}}}
 ```
 
 `status` is `degraded` when a check fails, and the check reports why. It never raises: a
