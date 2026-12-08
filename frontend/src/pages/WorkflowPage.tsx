@@ -7,6 +7,7 @@ import { RunProgress } from '../components/RunProgress'
 import { useRunMonitor } from '../features/runs/useRunMonitor'
 import type {
   ApprovalDecision,
+  DraftDiff,
   DraftDiffLineKind,
   RunDetail,
   RunEvent,
@@ -30,6 +31,21 @@ function outputLabelFor(run: RunDetail): string {
   if (run.awaiting_approval) return 'Draft — awaiting your decision'
   if (run.status === 'completed' || run.status === 'completed_with_findings') return 'Deliverable'
   return 'Draft so far'
+}
+
+/** The newest completed writer round that recorded what changed. The gate opens before
+ *  the first review, so a draft delta only exists after a decision or a reviewer revision. */
+function latestRevisionDiff(run: RunDetail): DraftDiff | null {
+  let latest: DraftDiff | null = null
+  for (const step of run.steps) {
+    if (step.agent_name !== 'writer' || step.status !== 'completed') continue
+    const output = step.output_json as { revision_diff?: DraftDiff } | null
+    const diff = output?.revision_diff
+    if (diff && Array.isArray(diff.lines) && (latest === null || diff.to_round > latest.to_round)) {
+      latest = diff
+    }
+  }
+  return latest
 }
 
 function statusTone(status: RunStatus): { glyph: string; tone: string; label: string } {
@@ -206,7 +222,6 @@ export function WorkflowPage({
   const draftPreview = run?.draft_preview ?? null
   const draftExcerpt =
     typeof draftPreview?.excerpt === 'string' ? draftPreview.excerpt : null
-  const draftDiff = draftPreview?.diff ?? null
   const decide = async (decision: ApprovalDecision) => {
     await decideRun(decision, approvalNote.trim(), draftHash)
     setApprovalNote('')
@@ -244,6 +259,7 @@ export function WorkflowPage({
         ),
       ]
     : undefined
+  const revisionDiff = run ? latestRevisionDiff(run) : null
 
   return (
     <div className="record space-y-5">
@@ -373,49 +389,6 @@ export function WorkflowPage({
                     {draftPreview.characters.toLocaleString()} characters · round{' '}
                     {draftPreview.round}
                   </p>
-                )}
-                {draftDiff !== null && draftDiff.lines.length > 0 && (
-                  <div className="mt-3">
-                    <div className="flex flex-wrap items-baseline justify-between gap-2">
-                      <p className="text-[10.5px] font-medium text-ink-400">
-                        Changed since round {draftDiff.from_round}
-                      </p>
-                      <p className="font-mono text-[10px] text-ink-600">
-                        <span className="text-moss">+{draftDiff.added}</span>{' '}
-                        <span className="text-rust">−{draftDiff.removed}</span>
-                      </p>
-                    </div>
-                    <ol
-                      aria-label="Changes since the previous draft"
-                      className="mt-1.5 overflow-hidden rounded-lg border border-white/[0.07] bg-black/20"
-                    >
-                      {draftDiff.lines.map((line, index) => (
-                        <li
-                          key={`${index}-${line.kind}`}
-                          className={'flex gap-2 px-2 py-0.5 font-mono text-[10.5px] leading-relaxed ' + diffLineTone(line.kind)}
-                        >
-                          <span className="sr-only">
-                            {line.kind === 'added'
-                              ? 'Added: '
-                              : line.kind === 'removed'
-                                ? 'Removed: '
-                                : 'Unchanged: '}
-                          </span>
-                          <span aria-hidden="true" className="w-2 shrink-0 select-none">
-                            {line.kind === 'added' ? '+' : line.kind === 'removed' ? '−' : ' '}
-                          </span>
-                          <span className="min-w-0 whitespace-pre-wrap break-words">
-                            {line.text || ' '}
-                          </span>
-                        </li>
-                      ))}
-                    </ol>
-                    {draftDiff.truncated && (
-                      <p className="mt-1.5 text-[10px] text-ink-600">
-                        Only the first changes are shown. Open the draft below to read the rest.
-                      </p>
-                    )}
-                  </div>
                 )}
                 {draftExcerpt !== null && (
                   <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-black/20 p-2.5 text-[11px] leading-relaxed text-ink-400">
@@ -577,6 +550,52 @@ export function WorkflowPage({
               <article className="mt-4 max-w-[68ch] text-[14.5px] leading-[1.75]">
                 <Markdown source={run.final_output} />
               </article>
+            </section>
+          )}
+
+          {revisionDiff !== null && revisionDiff.lines.length > 0 && (
+            <section aria-labelledby="revision-heading">
+              <div className="flex items-baseline justify-between">
+                <h2 id="revision-heading" className="label-micro">
+                  Revision
+                </h2>
+                <span className="font-mono text-[10px] text-ink-600">
+                  <span className="text-moss">+{revisionDiff.added}</span>{' '}
+                  <span className="text-rust">−{revisionDiff.removed}</span>
+                </span>
+              </div>
+              <p className="mt-2 max-w-2xl text-[12px] leading-relaxed text-ink-400">
+                What changed in round {revisionDiff.to_round} compared with round{' '}
+                {revisionDiff.from_round}.
+              </p>
+              <ol
+                aria-label={`Changes in revision round ${revisionDiff.to_round}`}
+                className="mt-2 overflow-hidden rounded-lg border border-white/[0.07] bg-black/20"
+              >
+                {revisionDiff.lines.map((line, index) => (
+                  <li
+                    key={`${index}-${line.kind}`}
+                    className={'flex gap-2 px-2 py-0.5 font-mono text-[10.5px] leading-relaxed ' + diffLineTone(line.kind)}
+                  >
+                    <span className="sr-only">
+                      {line.kind === 'added'
+                        ? 'Added: '
+                        : line.kind === 'removed'
+                          ? 'Removed: '
+                          : 'Unchanged: '}
+                    </span>
+                    <span aria-hidden="true" className="w-2 shrink-0 select-none">
+                      {line.kind === 'added' ? '+' : line.kind === 'removed' ? '−' : ' '}
+                    </span>
+                    <span className="min-w-0 whitespace-pre-wrap break-words">{line.text || ' '}</span>
+                  </li>
+                ))}
+              </ol>
+              {revisionDiff.truncated && (
+                <p className="mt-1.5 text-[10px] text-ink-600">
+                  Only the first changes are shown. Read the deliverable above for the rest.
+                </p>
+              )}
             </section>
           )}
 

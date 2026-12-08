@@ -289,7 +289,8 @@ export interface DraftDiffLine {
   text: string
 }
 
-/** What changed between the previous writer round and this one. */
+/** What changed between the previous writer round and this one, stored on the
+ *  completed `writer.rN` step (`output_json.revision_diff`). */
 export interface DraftDiff {
   from_round: number
   to_round: number
@@ -305,8 +306,6 @@ export interface DraftPreview {
   words: number
   excerpt: string
   round: number
-  /** Present only when the draft was revised by the reviewer. */
-  diff?: DraftDiff | null
 }
 
 export interface RunApproval {

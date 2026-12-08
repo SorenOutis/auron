@@ -66,14 +66,6 @@ def build_draft_diff(
 
     added = 0
     removed = 0
-    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
-        None, before, after, autojunk=False
-    ).get_opcodes():
-        if tag in ("replace", "delete"):
-            removed += i2 - i1
-        if tag in ("replace", "insert"):
-            added += j2 - j1
-
     lines: list[DiffLine] = []
     truncated = False
     # One line of context is enough to locate a change without turning the preview into
@@ -95,9 +87,13 @@ def build_draft_diff(
             kind = "context"
         else:
             continue
+        if kind == "added":
+            added += 1
+        elif kind == "removed":
+            removed += 1
         if len(lines) >= MAX_DIFF_LINES:
             truncated = True
-            break
+            continue
         lines.append({"kind": kind, "text": _clip(text)})
 
     return {

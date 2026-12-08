@@ -16,7 +16,7 @@ upgrade contract: read the release notes before deploying over an existing datab
 - The agent pipeline: orchestrator, research, analysis, writer, fact check, and reviewer,
   with per-step budgets, retries, fallback providers, and persisted run records.
 - A human approval gate with draft hashes, approval records, revision notes, and a
-  line-by-line diff of what changed since the previous draft round.
+  line-by-line diff of any revision requested after the decision.
 - Live run monitoring over server-sent events, including replay for late subscribers,
   cancellation, and startup recovery for interrupted runs.
 - Markdown, Word, PDF, and Excel exports of a completed deliverable and its sources.

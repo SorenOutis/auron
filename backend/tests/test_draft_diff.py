@@ -1,4 +1,4 @@
-"""The draft diff shown at the human gate."""
+"""The delta recorded by a writer revision."""
 
 from __future__ import annotations
 

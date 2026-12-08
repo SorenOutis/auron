@@ -57,7 +57,7 @@ from app.schemas.agent import (
     WriterOutput,
 )
 from app.search.base import SearchProvider, SearchResult
-from app.workflows.draft_diff import DraftDiff, build_draft_diff
+from app.workflows.draft_diff import build_draft_diff
 from app.workflows.events import EventRecorder
 from app.workflows.states import (
     TERMINAL_STATUSES,
@@ -234,9 +234,6 @@ class GraphState(TypedDict, total=False):
     #: state, so the fact check and the review were silently reading the draft from the run
     #: row instead. That worked until a checkpoint had to come back out of the database.
     draft: str
-    #: What changed in this draft since the previous round, when there was one. Kept in
-    #: the state so the approval preview can show the delta without a second query.
-    revision_diff: DraftDiff
     #: Everything the fact check said about the current draft.
     findings: list[Finding]
     review: ReviewOutput
@@ -392,7 +389,7 @@ class WorkflowEngine:
             state["sources"] = [SearchResult.model_validate(item) for item in raw["sources"]]
         if raw.get("findings") is not None:
             state["findings"] = [Finding.model_validate(item) for item in raw["findings"]]
-        for key in ("draft", "round", "reviewed_round", "revision_notes", "revision_diff"):
+        for key in ("draft", "round", "reviewed_round", "revision_notes"):
             if raw.get(key) is not None:
                 state[key] = raw[key]  # type: ignore[literal-required]
         return state
@@ -416,8 +413,6 @@ class WorkflowEngine:
             "excerpt": draft_markdown[:400],
             "round": merged.get("round", 0),
         }
-        if merged.get("revision_diff"):
-            preview["diff"] = merged["revision_diff"]
         self.run.checkpoint_json["draft_preview"] = preview
 
         # The status and the event that explains it are committed together. Written as two
@@ -852,31 +847,32 @@ class WorkflowEngine:
         self.warnings = [*self.warnings, *result.warnings]
 
         citation_report = result.citation_report
-        await self._complete_step(
-            step,
-            result,
-            {
-                "title": output.title,
-                "markdown": markdown,
-                "round": round_number,
-                "warnings": result.warnings,
-                "citations": (
-                    citation_report.model_dump() if citation_report is not None else None
-                ),
-            },
-        )
-        await self.session.commit()
-        result_state: GraphState = {"draft": markdown}
-        if round_number > 0:
-            diff = build_draft_diff(
+        # The delta belongs to the writer step, not the approval checkpoint: the gate
+        # opens before the first review, so a revision can only happen after a decision.
+        diff = (
+            build_draft_diff(
                 previous_draft,
                 markdown,
                 from_round=round_number - 1,
                 to_round=round_number,
             )
-            if diff is not None:
-                result_state["revision_diff"] = diff
-        return result_state
+            if round_number > 0
+            else None
+        )
+        output_json: dict[str, Any] = {
+            "title": output.title,
+            "markdown": markdown,
+            "round": round_number,
+            "warnings": result.warnings,
+            "citations": (
+                citation_report.model_dump() if citation_report is not None else None
+            ),
+        }
+        if diff is not None:
+            output_json["revision_diff"] = diff
+        await self._complete_step(step, result, output_json)
+        await self.session.commit()
+        return {"draft": markdown}
 
     async def _fact_check_node(self, state: GraphState) -> GraphState:
         await self._gate("fact_check")

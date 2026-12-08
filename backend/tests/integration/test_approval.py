@@ -212,16 +212,35 @@ async def test_a_run_parks_at_the_gate_instead_of_finishing():
             assert row.checkpoint_json["steps_run"] == 6
 
 
-async def test_a_reviewer_revision_reaches_the_gate_with_the_delta():
-    """The person deciding the revised draft can see what changed since round zero."""
+async def test_a_requested_revision_records_what_changed():
+    """A human-requested revision leaves a bounded delta on the writer step.
+
+    The gate opens before the first review, so the parked draft is always round zero;
+    the useful delta is what the writer changed *after* the person asked for it.
+    """
     scripted = script(
-        ReviewOutput=[REVISE_JSON, REVIEW_APPROVE_JSON],
+        ReviewOutput=[REVIEW_APPROVE_JSON, REVIEW_APPROVE_JSON],
         WriterOutput=[DEFAULT_SCRIPT["WriterOutput"], REVISED_WRITER_JSON],
     )
     async with parked_run(scripted) as parked:
         preview = parked["run"]["draft_preview"]
-        assert preview["round"] == 1
-        diff = preview["diff"]
+        assert preview["round"] == 0
+        assert "diff" not in preview
+
+        decided = await parked["client"].post(
+            f"/api/runs/{parked['run_id']}/approval",
+            json={
+                "decision": "revise",
+                "note": "Add the treatment-cost sentence.",
+                "revision_draft_hash": parked["run"]["draft_hash"],
+            },
+        )
+        assert decided.status_code == 202, decided.text
+
+        detail = await wait_for_terminal(parked["client"], parked["run_id"])
+        assert detail["status"] in {"completed", "completed_with_findings"}
+        writer = next(step for step in detail["steps"] if step["step_key"] == "writer.r1")
+        diff = writer["output_json"]["revision_diff"]
         assert diff["from_round"] == 0
         assert diff["to_round"] == 1
         assert diff["added"] >= 1
@@ -229,24 +248,15 @@ async def test_a_reviewer_revision_reaches_the_gate_with_the_delta():
         assert {line["kind"] for line in diff["lines"]} == {"added", "removed", "context"}
         assert any("treatment costs" in line["text"] for line in diff["lines"])
 
-        decided = await parked["client"].post(
-            f"/api/runs/{parked['run_id']}/approval",
-            json={
-                "decision": "approve",
-                "note": "",
-                "revision_draft_hash": parked["run"]["draft_hash"],
-            },
-        )
-        assert decided.status_code == 202, decided.text
-        assert decided.json()["run"]["status"] == "completed"
-
+        # The approval record still describes the draft the person saw, not the revision.
         async with parked["stack"].maker() as session:
             row = await session.scalar(
                 select(WorkflowApproval).where(
                     WorkflowApproval.run_id == uuid.UUID(parked["run_id"])
                 )
             )
-        assert row.draft_preview["diff"] == diff
+        assert row.draft_preview is not None
+        assert "diff" not in row.draft_preview
 
 
 async def test_approving_delivers_the_draft_that_was_on_screen():

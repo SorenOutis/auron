@@ -164,30 +164,13 @@ class ReviewOut(BaseModel):
     created_at: datetime
 
 
-class DraftDiffLineOut(BaseModel):
-    kind: Literal["added", "removed", "context"]
-    text: str
-
-
-class DraftDiffOut(BaseModel):
-    """What changed between two writer rounds, capped by the engine for display."""
-
-    from_round: int
-    to_round: int
-    added: int
-    removed: int
-    truncated: bool
-    lines: list[DraftDiffLineOut] = Field(default_factory=list)
-
-
 class DraftPreviewOut(BaseModel):
-    """The parked draft's size, excerpt, and revision delta."""
+    """The parked draft's size, excerpt, and round."""
 
     characters: int
     words: int
     excerpt: str
     round: int
-    diff: DraftDiffOut | None = None
 
 
 class ApprovalOut(BaseModel):
