@@ -33,13 +33,13 @@ const mockedApi = vi.mocked(api)
 
 const HEALTHY: Health = {
   status: 'ok',
-  version: '0.1.0',
+  version: '0.2.0',
   checks: { database: { ok: true, detail: 'connection established' } },
 }
 
 const DEGRADED: Health = {
   status: 'degraded',
-  version: '0.1.0',
+  version: '0.2.0',
   checks: { database: { ok: false, detail: 'ConnectionRefusedError' } },
 }
 
@@ -226,7 +226,7 @@ describe('DashboardPage', () => {
 
     expect(await screen.findByText('Healthy')).toBeTruthy()
     expect(screen.getByText(/connection established/)).toBeTruthy()
-    expect(screen.getByText('0.1.0')).toBeTruthy()
+    expect(screen.getByText('0.2.0')).toBeTruthy()
   })
 
   it('reports a degraded system rather than claiming success', async () => {

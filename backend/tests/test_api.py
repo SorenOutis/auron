@@ -114,7 +114,7 @@ def test_health_reports_degraded_without_raising():
 
 def test_health_reports_a_version():
     with client_for(FakeSession(), Settings(_env_file=None)) as client:
-        assert client.get("/api/health").json()["version"] == "0.1.0"
+        assert client.get("/api/health").json()["version"] == "0.2.0"
 
 
 def test_me_without_a_session_is_401_with_a_stable_error_code(settings_obj: Settings):
