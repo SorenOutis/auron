@@ -92,6 +92,14 @@ def test_the_daily_spend_cap_reads_the_documented_variable(monkeypatch: pytest.M
     assert Settings(_env_file=None).auron_daily_token_cap == 0
 
 
+def test_the_stall_window_clears_the_run_budget():
+    """A run may legitimately spend its whole wallclock budget inside one step, so the
+    watchdog must not cut a slow run short. The floor keeps short budgets sensible."""
+    assert build(max_wallclock_seconds=900).run_stall_seconds == 1800
+    assert build(max_wallclock_seconds=7200).run_stall_seconds == 14_400
+    assert build(auron_run_stall_seconds=300).run_stall_seconds == 300
+
+
 def test_every_documented_variable_is_a_real_setting():
     """The template and the code must not drift apart.
 

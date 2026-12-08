@@ -7,9 +7,10 @@ account is created before the first request can arrive.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -23,6 +24,7 @@ from app.core.logging import configure_logging, set_request_id
 from app.core.settings import Settings, get_settings
 from app.db.seed import ensure_seed_user
 from app.db.session import dispose_engine, get_sessionmaker
+from app.services.watchdog import run_watchdog
 from app.services.workflows import recover_orphaned_runs
 
 logger = logging.getLogger(__name__)
@@ -85,8 +87,16 @@ def create_app(settings: Settings | None = None, *, seed: bool = True) -> FastAP
         if seed:
             await _seed_account(settings)
             await _recover_orphans()
-        yield
-        await dispose_engine()
+        # Recovery handles a restart; the watchdog handles a task that died while the
+        # process stayed up. Without it such a run says "working" forever.
+        watchdog = asyncio.create_task(run_watchdog(settings))
+        try:
+            yield
+        finally:
+            watchdog.cancel()
+            with suppress(asyncio.CancelledError):
+                await watchdog
+            await dispose_engine()
 
     app = FastAPI(
         title="Auron API",

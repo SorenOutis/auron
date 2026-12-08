@@ -40,6 +40,11 @@ choice is deliberate for v1 and it costs something:
 A resumed run after a human approval is the same story: the checkpoint lives on the run row,
 so the second process can pick it up, which is why the gate survives a restart.
 
+The same failure without a restart is covered by a watchdog sweep: every minute it fails any
+non-terminal run that has recorded no activity for the stall window (default: twice the
+wallclock budget, at least 30 minutes). A parked run with a checkpoint is never swept, since
+waiting on a person is not a stall.
+
 ## The run lifecycle
 
 ```

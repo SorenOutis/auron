@@ -76,6 +76,12 @@ class Settings(BaseSettings):
     #: unprefixed budget variables, which predate this decision.
     auron_daily_token_cap: int = Field(default=0, ge=0)
 
+    # --- Run watchdog (plan 11.4) ---
+    #: How long a run may record no progress before the watchdog fails it as interrupted.
+    #: Zero derives the value from the run budget: twice `max_wallclock_seconds`, and never
+    #: less than 30 minutes, so a legitimately slow run is not cut off mid-step.
+    auron_run_stall_seconds: int = Field(default=0, ge=0)
+
     # --- Live monitoring (plan 11.2) ---
     #: Comment frame interval on the SSE stream, chosen to stay under the 60-second idle
     #: timeout most proxies apply. Tests set it low so a heartbeat is observable.
@@ -109,6 +115,12 @@ class Settings(BaseSettings):
             return bool(make_url(self.database_url).password)
         except Exception:  # noqa: BLE001 - an unparsable DSN is not a credential
             return False
+
+    @property
+    def run_stall_seconds(self) -> int:
+        if self.auron_run_stall_seconds > 0:
+            return self.auron_run_stall_seconds
+        return max(1800, self.max_wallclock_seconds * 2)
 
     @property
     def is_production(self) -> bool:

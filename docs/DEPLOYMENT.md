@@ -143,6 +143,13 @@ in-flight runs rather than resuming them; startup's orphan-recovery pass marks t
 the exception — its checkpoint is on the run row, so it survives a restart and can be decided
 later.
 
+**A run that stops moving is failed, not left thinking.** Startup recovery only helps after a
+restart; a task that deadlocks or vanishes while the process stays up would otherwise sit
+`running` forever. A sweep runs once a minute and fails any non-terminal run whose newest
+recorded activity is older than `AURON_RUN_STALL_SECONDS` — by default twice
+`MAX_WALLCLOCK_SECONDS`, and never less than 30 minutes. A run parked at the gate is exempt
+for as long as its checkpoint exists, because that wait is the reader's, not the run's.
+
 **Migrations are forward-only in practice.** Each one has a `downgrade()`, and
 `tests/integration` runs them, but a rollback that discards a column discards its data. Back
 up before upgrading.
