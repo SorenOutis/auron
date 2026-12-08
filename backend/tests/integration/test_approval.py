@@ -212,6 +212,72 @@ async def test_a_run_parks_at_the_gate_instead_of_finishing():
             assert row.checkpoint_json["steps_run"] == 6
 
 
+async def test_a_requested_revision_records_what_changed():
+    """A human-requested revision leaves a bounded delta on the writer step.
+
+    The gate opens before the first review, so the parked draft is always round zero;
+    the useful delta is what the writer changed *after* the person asked for it.
+    """
+    scripted = script(
+        WriterOutput=[DEFAULT_SCRIPT["WriterOutput"], REVISED_WRITER_JSON],
+    )
+    built: list[ScriptedProvider] = []
+
+    def shared_factory(config: ProviderConfig, _settings: Settings) -> ScriptedProvider:
+        # One provider instance across both engines: the resume would otherwise start
+        # its reply counters at zero and rewrite the first draft unchanged.
+        if not built:
+            built.append(
+                ScriptedProvider(
+                    config_id=config.id,
+                    model_name=config.model_name,
+                    script=scripted,
+                )
+            )
+        return built[0]
+
+    async with (
+        stack_lifecycle(provider_factory=shared_factory) as stack,
+        stack.client() as client,
+    ):
+        workflow = await create_workflow(client)
+        started = await start_run(client, workflow["id"])
+        run_id = started.json()["run"]["id"]
+        parked = await wait_for_status(client, run_id, "awaiting_approval")
+        preview = parked["draft_preview"]
+        assert preview["round"] == 0
+        assert "diff" not in preview
+
+        decided = await client.post(
+            f"/api/runs/{run_id}/approval",
+            json={
+                "decision": "revise",
+                "note": "Add the treatment-cost sentence.",
+                "revision_draft_hash": parked["draft_hash"],
+            },
+        )
+        assert decided.status_code == 202, decided.text
+
+        detail = await wait_for_terminal(client, run_id)
+        assert detail["status"] in {"completed", "completed_with_findings"}
+        writer = next(step for step in detail["steps"] if step["step_key"] == "writer.r1")
+        diff = writer["output_json"]["revision_diff"]
+        assert diff["from_round"] == 0
+        assert diff["to_round"] == 1
+        assert diff["added"] >= 1
+        assert diff["removed"] >= 1
+        assert {line["kind"] for line in diff["lines"]} == {"added", "removed", "context"}
+        assert any("treatment costs" in line["text"] for line in diff["lines"])
+
+        # The approval record still describes the draft the person saw, not the revision.
+        async with stack.maker() as session:
+            row = await session.scalar(
+                select(WorkflowApproval).where(WorkflowApproval.run_id == uuid.UUID(run_id))
+            )
+        assert row.draft_preview is not None
+        assert "diff" not in row.draft_preview
+
+
 async def test_approving_delivers_the_draft_that_was_on_screen():
     """Approval must not regenerate anything: the text approved is the text delivered."""
     async with parked_run() as parked:
@@ -441,6 +507,37 @@ async def test_deciding_a_run_that_never_paused_is_refused():
             json={"decision": "approve", "note": ""},
         )
         assert stranger.status_code == 404, stranger.text
+
+
+async def test_deciding_a_run_without_saved_state_is_refused(stack):
+    """A parked status with no checkpoint is corrupt; guessing is worse than refusing."""
+    async with stack.client() as client:
+        workflow = await create_workflow(client)
+        async with stack.maker() as session:
+            run = WorkflowRun(
+                workflow_id=uuid.UUID(workflow["id"]),
+                run_number=1,
+                status="awaiting_approval",
+                trigger="initial",
+                budgets_json={},
+            )
+            session.add(run)
+            await session.commit()
+            run_id = run.id
+
+        response = await client.post(
+            f"/api/runs/{run_id}/approval",
+            json={"decision": "approve", "note": ""},
+        )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["error_code"] == "approval_not_pending"
+    assert "no saved state" in response.json()["message"]
+
+
+async def test_recovery_with_no_in_flight_runs_does_nothing(stack):
+    async with stack.maker() as session:
+        assert await recover_orphaned_runs(session) == []
 
 
 # --- restart safety -------------------------------------------------------

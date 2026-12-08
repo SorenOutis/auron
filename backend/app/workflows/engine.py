@@ -57,6 +57,7 @@ from app.schemas.agent import (
     WriterOutput,
 )
 from app.search.base import SearchProvider, SearchResult
+from app.workflows.draft_diff import build_draft_diff
 from app.workflows.events import EventRecorder
 from app.workflows.states import (
     TERMINAL_STATUSES,
@@ -406,12 +407,13 @@ class WorkflowEngine:
 
         self.run.checkpoint_json = self._checkpoint(merged)
         self.run.checkpoint_json["draft_hash"] = draft_hash
-        self.run.checkpoint_json["draft_preview"] = {
+        preview: dict[str, Any] = {
             "characters": len(draft_markdown),
             "words": len(draft_markdown.split()),
             "excerpt": draft_markdown[:400],
             "round": merged.get("round", 0),
         }
+        self.run.checkpoint_json["draft_preview"] = preview
 
         # The status and the event that explains it are committed together. Written as two
         # transactions, a client polling the run could see `awaiting_approval` and find no
@@ -804,6 +806,7 @@ class WorkflowEngine:
         sources = state.get("sources") or []
         round_number = state.get("round", 0)
         revision_notes = state.get("revision_notes") or []
+        previous_draft = state.get("draft") or ""
         assert plan is not None and research_output is not None
 
         step_key = f"writer.r{round_number}"
@@ -844,19 +847,30 @@ class WorkflowEngine:
         self.warnings = [*self.warnings, *result.warnings]
 
         citation_report = result.citation_report
-        await self._complete_step(
-            step,
-            result,
-            {
-                "title": output.title,
-                "markdown": markdown,
-                "round": round_number,
-                "warnings": result.warnings,
-                "citations": (
-                    citation_report.model_dump() if citation_report is not None else None
-                ),
-            },
+        # The delta belongs to the writer step, not the approval checkpoint: the gate
+        # opens before the first review, so a revision can only happen after a decision.
+        diff = (
+            build_draft_diff(
+                previous_draft,
+                markdown,
+                from_round=round_number - 1,
+                to_round=round_number,
+            )
+            if round_number > 0
+            else None
         )
+        output_json: dict[str, Any] = {
+            "title": output.title,
+            "markdown": markdown,
+            "round": round_number,
+            "warnings": result.warnings,
+            "citations": (
+                citation_report.model_dump() if citation_report is not None else None
+            ),
+        }
+        if diff is not None:
+            output_json["revision_diff"] = diff
+        await self._complete_step(step, result, output_json)
         await self.session.commit()
         return {"draft": markdown}
 

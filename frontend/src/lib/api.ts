@@ -282,6 +282,24 @@ export interface RunReview {
 
 export type ApprovalDecision = 'approve' | 'revise' | 'reject'
 
+export type DraftDiffLineKind = 'added' | 'removed' | 'context'
+
+export interface DraftDiffLine {
+  kind: DraftDiffLineKind
+  text: string
+}
+
+/** What changed between the previous writer round and this one, stored on the
+ *  completed `writer.rN` step (`output_json.revision_diff`). */
+export interface DraftDiff {
+  from_round: number
+  to_round: number
+  added: number
+  removed: number
+  truncated: boolean
+  lines: DraftDiffLine[]
+}
+
 /** The parked draft, as captured when the gate opened. */
 export interface DraftPreview {
   characters: number

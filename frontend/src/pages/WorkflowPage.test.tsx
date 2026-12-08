@@ -583,6 +583,56 @@ describe('WorkflowPage', () => {
     })
   })
 
+  it('shows the delta recorded by a requested revision', async () => {
+    mockedApi.getRun.mockResolvedValue({
+      ...RUN,
+      final_output: '# Nitrate\n\nAverage nitrate was 4.1 mg/L, below the limit.',
+      steps: [
+        ...RUN.steps,
+        {
+          ...RUN.steps[1],
+          id: 's3',
+          step_key: 'writer.r1',
+          agent_name: 'writer',
+          output_json: {
+            revision_diff: {
+              from_round: 0,
+              to_round: 1,
+              added: 1,
+              removed: 1,
+              truncated: false,
+              lines: [
+                { kind: 'context', text: '# Nitrate' },
+                { kind: 'removed', text: 'Average nitrate was 4.1 mg/L.' },
+                { kind: 'added', text: 'Average nitrate was 4.1 mg/L, below the limit.' },
+              ],
+            },
+          },
+        },
+      ],
+      approvals: [
+        {
+          actor: 'human',
+          decision: 'revise',
+          note: 'Add the limit.',
+          round: 0,
+          created_at: '2026-01-01T10:00:20Z',
+        },
+      ],
+    })
+
+    render(<WorkflowPage workflowId="w1" />)
+
+    expect(await screen.findByRole('heading', { name: 'Revision' })).toBeTruthy()
+    expect(screen.getByText('What changed in round 1 compared with round 0.')).toBeTruthy()
+    expect(screen.getByText('+1')).toBeTruthy()
+    expect(screen.getByText('−1')).toBeTruthy()
+    expect(screen.getByRole('list', { name: 'Changes in revision round 1' })).toBeTruthy()
+    expect(
+      screen.getAllByText('Average nitrate was 4.1 mg/L, below the limit.').length,
+    ).toBeGreaterThan(0)
+  })
+
   it('sends the decision and the note, then reloads the run', async () => {
     mockedApi.getRun.mockResolvedValue({
       ...RUN,

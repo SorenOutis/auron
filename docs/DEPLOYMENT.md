@@ -147,6 +147,30 @@ later.
 `tests/integration` runs them, but a rollback that discards a column discards its data. Back
 up before upgrading.
 
+### Upgrading to 0.1.0
+
+`0009_one_active_run` refuses to create its partial unique index while a workflow has more
+than one live run. The migration resolves that case by keeping the newest run and failing
+the older ones as `interrupted`, but the cleanup is one-way. If this database has been
+running a pre-0.1 build, inspect it before the upgrade:
+
+```sql
+SELECT workflow_id, count(*) AS live_runs
+FROM workflow_runs
+WHERE status NOT IN ('completed', 'completed_with_findings', 'failed', 'cancelled')
+GROUP BY workflow_id
+HAVING count(*) > 1;
+```
+
+No rows means the index applies cleanly. Rows mean the named workflows will lose every
+live run except the newest; back up first, and decide whether that is the outcome you want
+before running `docker compose ... up -d --build`. A run parked at `awaiting_approval` is
+counted as live on purpose, because it still owns the checkpoint that a decision resumes.
+
+The image applies migrations before uvicorn starts. Watch the backend log through the first
+start after an upgrade; a migration failure leaves the container unhealthy rather than
+serving on an old schema.
+
 ## Troubleshooting
 
 | Symptom | Likely cause |

@@ -5,7 +5,15 @@ import { ExportLinks } from '../components/ExportLinks'
 import { Markdown } from '../components/Markdown'
 import { RunProgress } from '../components/RunProgress'
 import { useRunMonitor } from '../features/runs/useRunMonitor'
-import type { ApprovalDecision, RunDetail, RunEvent, RunStatus, WorkflowStep } from '../lib/api'
+import type {
+  ApprovalDecision,
+  DraftDiff,
+  DraftDiffLineKind,
+  RunDetail,
+  RunEvent,
+  RunStatus,
+  WorkflowStep,
+} from '../lib/api'
 import { isActiveStatus } from '../lib/status'
 
 // The button says "Approve"; the record says what happened.
@@ -25,6 +33,21 @@ function outputLabelFor(run: RunDetail): string {
   return 'Draft so far'
 }
 
+/** The newest completed writer round that recorded what changed. The gate opens before
+ *  the first review, so a draft delta only exists after a decision or a reviewer revision. */
+function latestRevisionDiff(run: RunDetail): DraftDiff | null {
+  let latest: DraftDiff | null = null
+  for (const step of run.steps) {
+    if (step.agent_name !== 'writer' || step.status !== 'completed') continue
+    const output = step.output_json as { revision_diff?: DraftDiff } | null
+    const diff = output?.revision_diff
+    if (diff && Array.isArray(diff.lines) && (latest === null || diff.to_round > latest.to_round)) {
+      latest = diff
+    }
+  }
+  return latest
+}
+
 function statusTone(status: RunStatus): { glyph: string; tone: string; label: string } {
   if (status === 'completed') return { glyph: 'glyph-ok', tone: 'text-moss', label: 'completed' }
   if (status === 'completed_with_findings')
@@ -34,6 +57,12 @@ function statusTone(status: RunStatus): { glyph: string; tone: string; label: st
     return { glyph: 'glyph-idle', tone: 'text-ink-400', label: 'cancelled' }
   if (status === 'draft') return { glyph: 'glyph-idle', tone: 'text-ink-400', label: 'not run yet' }
   return { glyph: 'glyph-warn', tone: 'text-ochre', label: status.replace(/_/g, ' ') }
+}
+
+function diffLineTone(kind: DraftDiffLineKind): string {
+  if (kind === 'added') return 'bg-moss/[0.07] text-moss'
+  if (kind === 'removed') return 'bg-rust/[0.07] text-rust'
+  return 'text-ink-500'
 }
 
 function formatWhen(value: string | null): string {
@@ -230,6 +259,7 @@ export function WorkflowPage({
         ),
       ]
     : undefined
+  const revisionDiff = run ? latestRevisionDiff(run) : null
 
   return (
     <div className="record space-y-5">
@@ -520,6 +550,52 @@ export function WorkflowPage({
               <article className="mt-4 max-w-[68ch] text-[14.5px] leading-[1.75]">
                 <Markdown source={run.final_output} />
               </article>
+            </section>
+          )}
+
+          {revisionDiff !== null && revisionDiff.lines.length > 0 && (
+            <section aria-labelledby="revision-heading">
+              <div className="flex items-baseline justify-between">
+                <h2 id="revision-heading" className="label-micro">
+                  Revision
+                </h2>
+                <span className="font-mono text-[10px] text-ink-600">
+                  <span className="text-moss">+{revisionDiff.added}</span>{' '}
+                  <span className="text-rust">−{revisionDiff.removed}</span>
+                </span>
+              </div>
+              <p className="mt-2 max-w-2xl text-[12px] leading-relaxed text-ink-400">
+                What changed in round {revisionDiff.to_round} compared with round{' '}
+                {revisionDiff.from_round}.
+              </p>
+              <ol
+                aria-label={`Changes in revision round ${revisionDiff.to_round}`}
+                className="mt-2 overflow-hidden rounded-lg border border-white/[0.07] bg-black/20"
+              >
+                {revisionDiff.lines.map((line, index) => (
+                  <li
+                    key={`${index}-${line.kind}`}
+                    className={'flex gap-2 px-2 py-0.5 font-mono text-[10.5px] leading-relaxed ' + diffLineTone(line.kind)}
+                  >
+                    <span className="sr-only">
+                      {line.kind === 'added'
+                        ? 'Added: '
+                        : line.kind === 'removed'
+                          ? 'Removed: '
+                          : 'Unchanged: '}
+                    </span>
+                    <span aria-hidden="true" className="w-2 shrink-0 select-none">
+                      {line.kind === 'added' ? '+' : line.kind === 'removed' ? '−' : ' '}
+                    </span>
+                    <span className="min-w-0 whitespace-pre-wrap break-words">{line.text || ' '}</span>
+                  </li>
+                ))}
+              </ol>
+              {revisionDiff.truncated && (
+                <p className="mt-1.5 text-[10px] text-ink-600">
+                  Only the first changes are shown. Read the deliverable above for the rest.
+                </p>
+              )}
             </section>
           )}
 

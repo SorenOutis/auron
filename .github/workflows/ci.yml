@@ -36,10 +36,10 @@ jobs:
       AURON_SECRET_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
       AURON_JWT_SECRET: ci-only-jwt-secret-value-not-used-anywhere-else
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           enable-cache: true
           cache-dependency-glob: backend/uv.lock
@@ -68,14 +68,15 @@ jobs:
         working-directory: backend
         run: uv run pytest -m integration --cov=app --cov-branch --cov-report= --cov-append
 
-      # Combined suites currently land around 90% total, 90% engine and 80% workflow
-      # service. The floors ratchet those numbers without making incidental drift red.
+      # The floors ratchet the suites without making incidental drift red. The missing-
+      # lines report is printed before the gates so a failure names the work to do.
       - name: Combined coverage report
         working-directory: backend
         run: |
+          uv run coverage report --include='app/services/workflows.py' -m
           uv run coverage report --fail-under=89
           uv run coverage report --include='app/workflows/engine.py' --fail-under=90
-          uv run coverage report --include='app/services/workflows.py' --fail-under=80
+          uv run coverage report --include='app/services/workflows.py' --fail-under=85
 
       - name: Verify the migration chain renders without a database
         working-directory: backend
@@ -85,9 +86,9 @@ jobs:
     name: Frontend (vitest, tsc, build)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
           cache: npm

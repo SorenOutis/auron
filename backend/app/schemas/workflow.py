@@ -164,6 +164,15 @@ class ReviewOut(BaseModel):
     created_at: datetime
 
 
+class DraftPreviewOut(BaseModel):
+    """The parked draft's size, excerpt, and round."""
+
+    characters: int
+    words: int
+    excerpt: str
+    round: int
+
+
 class ApprovalOut(BaseModel):
     """A person's decision at the human gate (plan 5.8)."""
 
@@ -175,7 +184,7 @@ class ApprovalOut(BaseModel):
     #: SHA-256 of the draft markdown at the time approval was requested.
     draft_hash: str | None = None
     #: Size and excerpt of the draft, captured when the approval was requested.
-    draft_preview: dict[str, Any] | None = None
+    draft_preview: DraftPreviewOut | None = None
 
 
 class ApprovalIn(BaseModel):
@@ -213,7 +222,7 @@ class RunDetailOut(RunSummaryOut):
     draft_hash: str | None = None
     #: Size and excerpt of the parked draft, so the approval card can show what the hash
     #: names without fetching the deliverable twice.
-    draft_preview: dict[str, Any] | None = None
+    draft_preview: DraftPreviewOut | None = None
 
     #: Run-level warnings plus every step's, deduplicated. Engine warnings (a skipped
     #: branch, a refused extra revision) belong to no step, so the client cannot assemble
