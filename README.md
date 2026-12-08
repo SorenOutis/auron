@@ -56,7 +56,7 @@ deployable release with documentation.
 | Production Compose file, Dockerfiles, nginx config | Done — see the caveat below |
 | Architecture, API, configuration, deployment, evaluation docs | Done |
 
-**Backend:** 375 offline tests + 113 live-database integration tests pass.
+**Backend:** 375 offline tests + 114 live-database integration tests pass.
 **Frontend:** 80 component tests pass, TypeScript build clean.
 Neither suite touches the network.
 
@@ -280,7 +280,7 @@ Tests:
 
 ```bash
 cd backend  && uv run pytest                # 375 tests, offline, no database required
-cd backend  && uv run pytest -m integration # 113 tests against the live PostgreSQL
+cd backend  && uv run pytest -m integration # 114 tests against the live PostgreSQL
 cd frontend && npm test                     # 80 component tests (vitest + jsdom)
 cd frontend && npm run build                # tsc -b + vite build
 cd backend  && uv run alembic upgrade head --sql   # render migrations without a database
