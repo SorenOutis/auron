@@ -3,7 +3,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { AuronMark } from './components/AuronMark'
 import { AppShell } from './components/AppShell'
 import type { View } from './components/AppShell'
-import { AuthProvider, useAuth } from './features/auth/AuthContext'
+import { AuthProvider } from './features/auth/AuthContext'
+import { useAuth } from './features/auth/auth-context'
 import { LoginPage } from './features/auth/LoginPage'
 import { api } from './lib/api'
 import type { Workflow } from './lib/api'
@@ -12,8 +13,7 @@ import { EvalsPage } from './pages/EvalsPage'
 import { ProviderSettingsPage } from './pages/ProviderSettingsPage'
 import { WorkflowPage } from './pages/WorkflowPage'
 
-function Routes() {
-  const { status } = useAuth()
+function Workspace() {
   const [view, setView] = useState<View>('dashboard')
   const [conversations, setConversations] = useState<Workflow[] | null>(null)
   //: The chat and the full record are two views of one conversation. Holding the id in
@@ -34,29 +34,8 @@ function Routes() {
   }, [])
 
   useEffect(() => {
-    if (status !== 'authenticated') {
-      setConversations(null)
-      return
-    }
     void refreshConversations()
-  }, [status, refreshConversations])
-
-  if (status === 'loading') {
-    return (
-      <main className="flex min-h-full items-center justify-center bg-canvas">
-        <div className="flex items-center gap-3">
-          <span className="marker-live">
-            <AuronMark size="md" />
-          </span>
-          <p className="text-[12px] text-ink-500">Loading workspace…</p>
-        </div>
-      </main>
-    )
-  }
-
-  if (status === 'anonymous') {
-    return <LoginPage />
-  }
+  }, [refreshConversations])
 
   const startConversation = (workflow: Workflow) => {
     setConversations((current) => [
@@ -119,6 +98,29 @@ function Routes() {
       )}
     </AppShell>
   )
+}
+
+function Routes() {
+  const { status } = useAuth()
+
+  if (status === 'loading') {
+    return (
+      <main className="flex min-h-full items-center justify-center bg-canvas">
+        <div className="flex items-center gap-3">
+          <span className="marker-live">
+            <AuronMark size="md" />
+          </span>
+          <p className="text-[12px] text-ink-500">Loading workspace…</p>
+        </div>
+      </main>
+    )
+  }
+
+  if (status === 'anonymous') {
+    return <LoginPage />
+  }
+
+  return <Workspace />
 }
 
 export function App() {

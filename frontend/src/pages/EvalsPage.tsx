@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 
-import { describeError } from '../features/auth/AuthContext'
+import { describeError } from '../features/auth/auth-context'
 import { api } from '../lib/api'
 import type { EvalReport, EvalReportSummary, EvalTaskResult } from '../lib/api'
 
@@ -93,7 +93,6 @@ export function EvalsPage() {
   const [loading, setLoading] = useState(true)
 
   const load = useCallback(async () => {
-    setLoading(true)
     try {
       const listing = await api.listEvals()
       setReports(listing.items)
@@ -139,7 +138,14 @@ export function EvalsPage() {
             is run from the command line; this page shows what it stored.
           </p>
         </div>
-        <button type="button" onClick={() => void load()} className="btn">
+        <button
+          type="button"
+          onClick={() => {
+            setLoading(true)
+            void load()
+          }}
+          className="btn"
+        >
           Refresh
         </button>
       </header>

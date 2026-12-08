@@ -5,7 +5,7 @@ import { AuronMark } from '../components/AuronMark'
 import { AssistantTurn } from '../components/chat/AssistantTurn'
 import { ChatComposer } from '../components/chat/ChatComposer'
 import { SourcePreview, SourcePreviewSheet } from '../components/sources/SourcePreview'
-import { describeError } from '../features/auth/AuthContext'
+import { describeError } from '../features/auth/auth-context'
 import { useRunMonitor } from '../features/runs/useRunMonitor'
 import { api } from '../lib/api'
 import type { ProviderConfig, RunDetail, Workflow, WorkflowSource } from '../lib/api'
@@ -302,6 +302,9 @@ export function DashboardPage({
   onConversationsChanged: () => void
 }) {
   const monitor = useRunMonitor(conversationId)
+  const workflow = monitor.workflow
+  const currentRunId = monitor.run?.id
+  const startRun = monitor.startRun
   const [providers, setProviders] = useState<ProviderConfig[] | null>(null)
   const [prompt, setPrompt] = useState('')
   const [sending, setSending] = useState(false)
@@ -315,30 +318,30 @@ export function DashboardPage({
   //: Earlier runs in the conversation, keyed by id. The monitor owns the current run;
   //: this map is what lets the chat show every turn instead of only the newest one.
   const [runDetails, setRunDetails] = useState<Record<string, RunDetail>>({})
-  const [runDetailsError, setRunDetailsError] = useState(false)
+  const [detailsErrorFor, setDetailsErrorFor] = useState<string | null>(null)
+  const runDetailsError = workflow !== null && detailsErrorFor === workflow.id
   const artifactsRef = useRef<Artifact[]>([])
   const activeRun = useRef<string | null>(null)
   const lastStatus = useRef<string | null>(null)
   const scrollArea = useRef<HTMLDivElement | null>(null)
 
+  const workflowId = workflow?.id ?? null
+  const earlierRunIds = (workflow?.runs ?? [])
+    .map((run) => run.id)
+    .filter((id) => id !== currentRunId)
+    .join(',')
+
   useEffect(() => {
-    const detail = monitor.workflow
-    if (detail === null) {
-      // Keep the same empty object: this effect depends on it, and a fresh {} every run
-      // would make the effect retrigger itself forever while a conversation loads.
-      setRunDetails((known) => (Object.keys(known).length === 0 ? known : {}))
-      setRunDetailsError(false)
-      return
-    }
-    const currentRunId = monitor.run?.id
-    // Earlier runs are terminal: their records are fetched once and kept, so a live run
-    // refreshing every few seconds does not refetch the whole thread behind it.
-    const missing = detail.runs.filter(
-      (run) => run.id !== currentRunId && runDetails[run.id] === undefined,
-    )
+    if (workflowId === null) return
+    // Earlier runs are terminal: their records are fetched once and kept. Deriving the
+    // ids as a string keeps this effect from rerunning on every poll, when only the live
+    // run's counters changed.
+    const missing = earlierRunIds
+      .split(',')
+      .filter((id) => id !== '' && runDetails[id] === undefined)
     if (missing.length === 0) return
     let cancelled = false
-    void Promise.all(missing.map((run) => api.getRun(run.id)))
+    void Promise.all(missing.map((id) => api.getRun(id)))
       .then((runs) => {
         if (cancelled) return
         setRunDetails((known) => {
@@ -348,17 +351,17 @@ export function DashboardPage({
           })
           return next
         })
-        setRunDetailsError(false)
+        setDetailsErrorFor(null)
       })
       .catch(() => {
         // The current run is still readable; one unreadable earlier turn says so in its
         // own place rather than replacing the whole conversation with an error.
-        if (!cancelled) setRunDetailsError(true)
+        if (!cancelled) setDetailsErrorFor(workflowId)
       })
     return () => {
       cancelled = true
     }
-  }, [monitor.workflow?.id, monitor.workflow?.runs.length, monitor.run?.id, runDetails])
+  }, [workflowId, earlierRunIds, runDetails])
 
   useEffect(() => {
     void api
@@ -372,11 +375,11 @@ export function DashboardPage({
   // workflow rather than against the id the previous conversation was watching.
   useEffect(() => {
     if (conversationId === null || pendingStartId !== conversationId) return
-    if (monitor.workflow === null) return
+    if (workflow === null) return
     setPendingStartId(null)
-    if (monitor.workflow.runs.length > 0) return
-    void monitor.startRun()
-  }, [conversationId, pendingStartId, monitor.workflow, monitor.startRun])
+    if (workflow.runs.length > 0) return
+    void startRun()
+  }, [conversationId, pendingStartId, workflow, startRun])
 
   // Leaving a conversation ends whatever the composer was waiting on. Without this, a
   // send that finished as the reader moved on would reappear under the next new chat.
@@ -547,7 +550,6 @@ export function DashboardPage({
   }
 
   const provider = providers?.find((item) => item.is_default) ?? providers?.[0]
-  const workflow = monitor.workflow
   const conversationTitle =
     workflow?.title ?? conversations?.find((item) => item.id === conversationId)?.title ?? null
   const autoStarting = pendingStartId === conversationId

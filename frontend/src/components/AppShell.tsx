@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 
 import { AuronMark } from './AuronMark'
-import { describeError, useAuth } from '../features/auth/AuthContext'
+import { describeError, useAuth } from '../features/auth/auth-context'
 import { api } from '../lib/api'
 import type { Health, Workflow } from '../lib/api'
 import {
@@ -533,9 +533,9 @@ export function AppShell({
   const [healthError, setHealthError] = useState<string | null>(null)
 
   const refreshHealth = useCallback(async () => {
-    setHealthError(null)
     try {
       setHealth(await api.health())
+      setHealthError(null)
     } catch (caught) {
       setHealth(null)
       setHealthError(describeError(caught))
@@ -545,11 +545,6 @@ export function AppShell({
   useEffect(() => {
     void refreshHealth()
   }, [refreshHealth])
-
-  // A destination chosen from the drawer should not leave the drawer covering it.
-  useEffect(() => {
-    setMobileOpen(false)
-  }, [current, activeConversationId])
 
   return (
     <div className="h-full md:p-2.5">
@@ -572,12 +567,24 @@ export function AppShell({
         >
           <SidebarBody
             current={current}
-            onNavigate={onNavigate}
+            onNavigate={(next) => {
+              setMobileOpen(false)
+              onNavigate(next)
+            }}
             conversations={conversations}
             activeConversationId={activeConversationId}
-            onOpenConversation={onOpenConversation}
-            onDeleteConversation={onDeleteConversation}
-            onNewChat={onNewChat}
+            onOpenConversation={(id) => {
+              setMobileOpen(false)
+              onOpenConversation(id)
+            }}
+            onDeleteConversation={async (id) => {
+              setMobileOpen(false)
+              await onDeleteConversation(id)
+            }}
+            onNewChat={() => {
+              setMobileOpen(false)
+              onNewChat()
+            }}
             health={health}
             healthError={healthError}
             onRefreshHealth={() => void refreshHealth()}

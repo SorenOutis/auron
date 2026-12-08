@@ -318,7 +318,8 @@ describe('WorkflowPage', () => {
 
     await waitFor(() => expect(mockedSubscribe).toHaveBeenCalled())
     expect(mockedSubscribe.mock.calls[0][0]).toBe('r1')
-    expect(screen.getByText('live')).toBeTruthy()
+    handlers?.onOpen?.()
+    expect(await screen.findByText('live')).toBeTruthy()
 
     handlers?.onEvent({ ...EVENT, id: 99, message: 'writer started', type: 'step.started' })
 

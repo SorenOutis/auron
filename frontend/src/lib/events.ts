@@ -52,6 +52,8 @@ export const TERMINAL_EVENTS = new Set([
 
 export interface RunStreamHandlers {
   onEvent: (event: RunEvent) => void
+  /** The stream is open and will now deliver events. */
+  onOpen?: () => void
   /** The stream told us it fell behind; the caller should refetch and resubscribe. */
   onResync?: () => void
   /** The browser stopped reconnecting. The page stays usable: REST is authoritative. */
@@ -88,6 +90,10 @@ export function subscribeToRun(runId: string, handlers: RunStreamHandlers): () =
   const resync = () => handlers.onResync?.()
   source.addEventListener('resync', resync as EventListener)
   listeners.push(['resync', resync])
+
+  const open = () => handlers.onOpen?.()
+  source.addEventListener('open', open)
+  listeners.push(['open', open])
 
   source.addEventListener('error', () => {
     if (source.readyState === EventSource.CLOSED) {
