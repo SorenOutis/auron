@@ -46,6 +46,18 @@ markers = [
     "integration: requires a reachable PostgreSQL at DATABASE_URL",
 ]
 
+# The two suites are measured separately in CI and combined into one .coverage file.
+# Neither suite alone is a useful number: the offline tests own the pure logic, while
+# the integration tests drive the engine and the workflow service end to end.
+[tool.coverage.run]
+branch = true
+source = ["app"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+precision = 1
+
 [tool.ruff]
 line-length = 100
 target-version = "py312"
