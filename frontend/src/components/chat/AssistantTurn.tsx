@@ -5,6 +5,8 @@ import { AuronMark } from '../AuronMark'
 import { Markdown } from '../Markdown'
 import { SourceList } from '../sources/SourceList'
 import { ThinkingPanel } from './ThinkingPanel'
+import { extractChatArtifact } from '../../lib/chatArtifacts'
+import type { ChatArtifact } from '../../lib/chatArtifacts'
 import type {
   ApprovalDecision,
   RunDetail,
@@ -59,6 +61,7 @@ export function AssistantTurn({
   artifactError,
   onGenerateArtifact,
   onPreviewArtifact,
+  onOpenCanvas,
   isCurrent = true,
 }: {
   workflow: WorkflowDetail
@@ -82,6 +85,7 @@ export function AssistantTurn({
   artifactError: string | null
   onGenerateArtifact: (format: ArtifactFormat) => void
   onPreviewArtifact: (artifact: Artifact) => void
+  onOpenCanvas?: (artifact: ChatArtifact) => void
   /** False for an earlier turn in the conversation: it can be read, not operated on. */
   isCurrent?: boolean
 }) {
@@ -96,6 +100,10 @@ export function AssistantTurn({
   const cancelRequested = run.cancel_requested_at !== null
   const highFindings = run.findings.filter((finding) => finding.severity === 'high').length
   const mediumFindings = run.findings.filter((finding) => finding.severity === 'medium').length
+  const canvasArtifact =
+    run.final_output !== null && onOpenCanvas !== undefined
+      ? extractChatArtifact(run.final_output, workflow.title)
+      : null
 
   const decide = async (decision: ApprovalDecision) => {
     await onDecision(decision, note.trim(), run.draft_hash ?? null)
@@ -174,6 +182,34 @@ export function AssistantTurn({
             <div className="mt-2.5 max-w-[68ch] text-[14.5px] leading-[1.72]">
               <Markdown source={run.final_output} />
             </div>
+            {canvasArtifact !== null && onOpenCanvas !== undefined && (
+              <button
+                type="button"
+                onClick={() => onOpenCanvas(canvasArtifact)}
+                className="group mt-4 flex w-full max-w-[440px] cursor-pointer items-center gap-3 rounded-card border border-hairline bg-surface px-3.5 py-2.5 text-left shadow-card transition-[border-color,background-color] duration-150 hover:border-hairline-strong hover:bg-surface-hover"
+              >
+                <span
+                  aria-hidden="true"
+                  className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-badge font-mono text-[10px] font-semibold uppercase text-ember-soft"
+                >
+                  {canvasArtifact.extension}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[12.5px] font-medium text-ink-200 group-hover:text-bone">
+                    {canvasArtifact.title}
+                  </span>
+                  <span className="block text-[10.5px] text-ink-500">
+                    Open {canvasArtifact.kind} in preview sidebar
+                  </span>
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="shrink-0 text-[12px] text-ink-600 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-bone"
+                >
+                  →
+                </span>
+              </button>
+            )}
           </div>
         ) : (
           active && (

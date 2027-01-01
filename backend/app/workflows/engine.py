@@ -121,6 +121,8 @@ class WorkflowEngine:
         settings: Settings,
         search_unavailable_reason: str | None = None,
         mode: str = "auto",
+        skill_slug: str | None = None,
+        skill_instructions: str | None = None,
     ) -> None:
         self.session = session
         self.run = run
@@ -138,6 +140,8 @@ class WorkflowEngine:
         #: TAVILY_API_KEY is actionable; "no search provider" is not).
         self.search_unavailable_reason = search_unavailable_reason
         self.mode = mode
+        self.skill_slug = skill_slug
+        self.skill_instructions = skill_instructions
         self.settings = settings
 
         #: The run's audit trail. Every emit commits before it publishes, so a client
@@ -502,17 +506,32 @@ class WorkflowEngine:
 
     # --- nodes ----------------------------------------------------------------
 
+    def _effective_instructions(self) -> str | None:
+        parts = [
+            part.strip()
+            for part in (
+                f"Active skill ({self.skill_slug}):\n{self.skill_instructions}"
+                if self.skill_instructions
+                else None,
+                self.workflow.instructions,
+            )
+            if part and part.strip()
+        ]
+        return "\n\n".join(parts) or None
+
     async def _orchestrator_node(self, state: GraphState) -> GraphState:
         await self._gate("orchestrator")
         await self._enter(RunStatus.PLANNING)
 
+        instructions = self._effective_instructions()
         step = await self._begin_step(
             "orchestrator",
             "orchestrator",
             {
                 "objective": self.objective,
-                "instructions": self.workflow.instructions,
+                "instructions": instructions,
                 "max_revision_rounds": self.budgets.max_revision_rounds,
+                **({"skill": self.skill_slug} if self.skill_slug else {}),
             },
         )
         active_prompt = self.current_request or self.objective
@@ -528,7 +547,7 @@ class WorkflowEngine:
                     lambda: orchestrator.plan_workflow(
                         self.resolver,
                         objective=self.objective,
-                        instructions=self.workflow.instructions,
+                        instructions=instructions,
                         revision_round_limit=self.budgets.max_revision_rounds,
                         max_tokens=self.budgets.max_tokens_per_call,
                     ),
@@ -720,7 +739,7 @@ class WorkflowEngine:
                 lambda: writer.write_draft(
                     self.resolver,
                     objective=self.objective,
-                    instructions=self.workflow.instructions,
+                    instructions=self._effective_instructions(),
                     plan=plan,
                     research_output=research_output,
                     sources=sources,

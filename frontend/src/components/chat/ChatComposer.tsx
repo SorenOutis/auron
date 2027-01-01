@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import type { FormEvent } from 'react'
 
-import type { RunMode } from '../../lib/api'
+import type { RunMode, Skill } from '../../lib/api'
 
 const MODES: { value: RunMode; label: string; title: string }[] = [
   { value: 'auto', label: 'Auto', title: 'Let Auron decide whether to search the web' },
@@ -29,6 +29,9 @@ export function ChatComposer({
   placeholder = 'Ask Auron to research, verify, and write…',
   mode,
   onModeChange,
+  skills = [],
+  selectedSkill,
+  onSkillChange,
 }: {
   value: string
   onChange: (value: string) => void
@@ -40,8 +43,22 @@ export function ChatComposer({
   placeholder?: string
   mode?: RunMode
   onModeChange?: (mode: RunMode) => void
+  skills?: Skill[]
+  selectedSkill?: Skill | null
+  onSkillChange?: (skill: Skill | null) => void
 }) {
   const field = useRef<HTMLTextAreaElement | null>(null)
+  const enabledSkills = skills.filter((item) => item.is_enabled)
+  const slashQuery = value.startsWith('/') ? value.slice(1).split(/\s/)[0].toLowerCase() : null
+  const showSkillMenu =
+    onSkillChange !== undefined && slashQuery !== null && !value.includes(' ')
+  const matchingSkills = showSkillMenu
+    ? enabledSkills.filter(
+        (item) =>
+          item.slug.toLowerCase().includes(slashQuery) ||
+          item.name.toLowerCase().includes(slashQuery),
+      )
+    : []
 
   useEffect(() => {
     const element = field.current
@@ -78,7 +95,45 @@ export function ChatComposer({
           </p>
         )}
 
-        <div className="rounded-composer border border-hairline-strong bg-panel-raised shadow-composer transition-[border-color,box-shadow] duration-150 focus-within:border-ember/45 focus-within:ring-2 focus-within:ring-ember/15">
+        <div className="relative rounded-composer border border-hairline-strong bg-panel-raised shadow-composer transition-[border-color,box-shadow] duration-150 focus-within:border-ember/45 focus-within:ring-2 focus-within:ring-ember/15">
+          {showSkillMenu && matchingSkills.length > 0 && (
+            <div
+              role="listbox"
+              aria-label="Skills"
+              className="material absolute inset-x-0 bottom-full z-20 mb-2 max-h-60 overflow-y-auto rounded-card border border-hairline-strong p-1.5 shadow-float"
+            >
+              {matchingSkills.map((skill) => (
+                <button
+                  key={skill.id ?? skill.slug}
+                  type="button"
+                  role="option"
+                  aria-selected={selectedSkill?.slug === skill.slug}
+                  onClick={() => {
+                    onSkillChange?.(skill)
+                    if (skill.default_mode !== 'auto' && mode === 'auto') {
+                      onModeChange?.(skill.default_mode)
+                    }
+                    onChange('')
+                    field.current?.focus()
+                  }}
+                  className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-surface-hover"
+                >
+                  <span className="min-w-0">
+                    <span className="flex items-center gap-1.5">
+                      <span className="text-[12.5px] font-medium text-bone">{skill.name}</span>
+                      <code className="rounded bg-badge px-1 py-0.5 font-mono text-[10px] text-ink-500">
+                        /{skill.slug}
+                      </code>
+                    </span>
+                    <span className="mt-0.5 block truncate text-[11px] text-ink-500">
+                      {skill.description}
+                    </span>
+                  </span>
+                  <span className="tag shrink-0">{skill.default_mode}</span>
+                </button>
+              ))}
+            </div>
+          )}
           <label htmlFor="chat-composer" className="sr-only">
             Message Auron
           </label>
@@ -100,44 +155,58 @@ export function ChatComposer({
           />
 
           <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 pb-2 pl-3">
-            {mode !== undefined && onModeChange !== undefined ? (
-              <div
-                role="radiogroup"
-                aria-label="Run mode"
-                className="segmented"
-              >
-                {MODES.map((option) => {
-                  const selected = mode === option.value
-                  return (
-                    <button
-                      key={option.value}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      title={option.title}
-                      onClick={() => onModeChange(option.value)}
-                      className={`segmented-item px-2 py-0.5 text-[11px] ${
-                        selected ? 'segmented-item-active' : ''
-                      }`}
-                    >
-                      {option.label}
-                    </button>
-                  )
-                })}
-              </div>
-            ) : (
-              <span id="composer-note" className="flex items-center gap-1.5 text-[10.5px] text-ink-600">
-                {note ?? (
-                  <>
-                    <kbd className="kbd">↵</kbd>
-                    <span>Send</span>
-                    <span aria-hidden="true">·</span>
-                    <kbd className="kbd">⇧↵</kbd>
-                    <span>New line</span>
-                  </>
-                )}
-              </span>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {mode !== undefined && onModeChange !== undefined ? (
+                <div
+                  role="radiogroup"
+                  aria-label="Run mode"
+                  className="segmented"
+                >
+                  {MODES.map((option) => {
+                    const selected = mode === option.value
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        title={option.title}
+                        onClick={() => onModeChange(option.value)}
+                        className={`segmented-item px-2 py-0.5 text-[11px] ${
+                          selected ? 'segmented-item-active' : ''
+                        }`}
+                      >
+                        {option.label}
+                      </button>
+                    )
+                  })}
+                </div>
+              ) : (
+                <span id="composer-note" className="flex items-center gap-1.5 text-[10.5px] text-ink-600">
+                  {note ?? (
+                    <>
+                      <kbd className="kbd">↵</kbd>
+                      <span>Send</span>
+                      <span aria-hidden="true">·</span>
+                      <kbd className="kbd">⇧↵</kbd>
+                      <span>New line</span>
+                    </>
+                  )}
+                </span>
+              )}
+              {selectedSkill !== undefined && selectedSkill !== null && (
+                <button
+                  type="button"
+                  onClick={() => onSkillChange?.(null)}
+                  aria-label={`Remove skill ${selectedSkill.name}`}
+                  title="Click to remove skill"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-ember/30 bg-ember-tint px-2 py-0.5 text-[11px] font-medium text-ember-soft transition-colors hover:border-ember/50"
+                >
+                  <span>/{selectedSkill.slug}</span>
+                  <span aria-hidden="true">×</span>
+                </button>
+              )}
+            </div>
             <button
               type="submit"
               disabled={!canSend}

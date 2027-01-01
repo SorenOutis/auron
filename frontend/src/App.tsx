@@ -12,6 +12,7 @@ import { HOME, navigate, replaceRoute, useRoute } from './lib/router'
 import { DashboardPage } from './pages/DashboardPage'
 import { EvalsPage } from './pages/EvalsPage'
 import { ProviderSettingsPage } from './pages/ProviderSettingsPage'
+import { SkillsPage } from './pages/SkillsPage'
 import { WorkflowPage } from './pages/WorkflowPage'
 
 function Workspace() {
@@ -62,6 +63,7 @@ function Workspace() {
 
   const navigateTo = (view: View) => {
     if (view === 'providers') navigate({ view: 'providers' })
+    else if (view === 'skills') navigate({ view: 'skills' })
     else if (view === 'evals') navigate({ view: 'evals' })
     else navigate(HOME)
   }
@@ -72,6 +74,7 @@ function Workspace() {
     const openId = openWorkflowId ?? conversationId
     const title = (conversations ?? []).find((item) => item.id === openId)?.title ?? null
     if (route.view === 'providers') document.title = 'Model providers · Auron'
+    else if (route.view === 'skills') document.title = 'Skills · Auron'
     else if (route.view === 'evals') document.title = 'Evaluations · Auron'
     else if (title !== null && route.view === 'workflow')
       document.title = `${title} · Full record · Auron`
@@ -101,6 +104,7 @@ function Workspace() {
         />
       )}
       {route.view === 'providers' && <ProviderSettingsPage />}
+      {route.view === 'skills' && <SkillsPage />}
       {route.view === 'evals' && <EvalsPage />}
       {route.view === 'workflow' && openWorkflowId !== null && (
         <WorkflowPage

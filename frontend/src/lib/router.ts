@@ -6,6 +6,7 @@ export type Route =
   | { view: 'workflow'; workflowId: string }
   | { view: 'providers' }
   | { view: 'evals' }
+  | { view: 'skills' }
 
 export const HOME: Route = { view: 'dashboard', conversationId: null }
 
@@ -37,6 +38,7 @@ export function parseRoute(hash: string): Route {
   }
   if (head === 'providers') return { view: 'providers' }
   if (head === 'evals') return { view: 'evals' }
+  if (head === 'skills') return { view: 'skills' }
   return HOME
 }
 
@@ -52,6 +54,8 @@ export function routeHref(route: Route): string {
       return '#/providers'
     case 'evals':
       return '#/evals'
+    case 'skills':
+      return '#/skills'
   }
 }
 

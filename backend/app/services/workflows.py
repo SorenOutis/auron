@@ -37,6 +37,8 @@ from app.providers.base import Message
 from app.providers.resolver import ProviderResolver
 from app.search import SearchError
 from app.search.base import SearchProvider
+from app.services import skills as skill_service
+from app.services.titles import is_placeholder_title, smart_title
 from app.workflows import runtime
 from app.workflows.engine import Budgets, WorkflowEngine
 from app.workflows.events import EventRecorder
@@ -720,6 +722,12 @@ async def start_run(
                 ) from None
             continue
         workflow.status = RunStatus.QUEUED.value
+        if (
+            request_text
+            and is_placeholder_title(workflow.title)
+            and not is_placeholder_title(request_text)
+        ):
+            workflow.title = smart_title(request_text)
         await session.commit()
         await session.refresh(run)
         return run, True
@@ -728,9 +736,13 @@ async def start_run(
 
 
 def launch_run(
-    run_id: uuid.UUID, settings: Settings, *, mode: str = "auto"
+    run_id: uuid.UUID,
+    settings: Settings,
+    *,
+    mode: str = "auto",
+    skill_slug: str | None = None,
 ) -> asyncio.Task[None]:
-    task = asyncio.create_task(execute_run(run_id, settings, mode=mode))
+    task = asyncio.create_task(execute_run(run_id, settings, mode=mode, skill_slug=skill_slug))
     _active_tasks.add(task)
     task.add_done_callback(_active_tasks.discard)
     return task
@@ -899,6 +911,7 @@ async def _build_engine(
     settings: Settings,
     *,
     mode: str = "auto",
+    skill_slug: str | None = None,
 ) -> WorkflowEngine | None:
     """Assemble an engine, or record why the run cannot proceed.
 
@@ -930,11 +943,21 @@ async def _build_engine(
         logger.info("search provider unavailable for run %s: %s", run.id, exc)
         search, search_error = None, exc
 
+    resolved_skill = await skill_service.resolve_skill(session, workflow.user_id, skill_slug)
+    effective_mode = mode
+    skill_instructions: str | None = None
+    active_skill_slug: str | None = None
+    if resolved_skill is not None:
+        skill_instructions = resolved_skill.instructions
+        active_skill_slug = resolved_skill.slug
+        if mode == "auto" and resolved_skill.default_mode != "auto":
+            effective_mode = resolved_skill.default_mode
+
     return WorkflowEngine(
         session,
         run=run,
         workflow=workflow,
-        objective=await _run_objective(session, run, workflow, mode=mode),
+        objective=await _run_objective(session, run, workflow, mode=effective_mode),
         current_request=(run.request_text or "").strip() or workflow.objective,
         history=await _conversation_history(session, run, workflow),
         budgets=budgets,
@@ -942,7 +965,9 @@ async def _build_engine(
         search=search,
         settings=settings,
         search_unavailable_reason=str(search_error) if search_error else None,
-        mode=mode,
+        mode=effective_mode,
+        skill_slug=active_skill_slug,
+        skill_instructions=skill_instructions,
     )
 
 
@@ -957,7 +982,11 @@ async def _close_engine(engine: WorkflowEngine) -> None:
 
 
 async def execute_run(
-    run_id: uuid.UUID, settings: Settings, *, mode: str = "auto"
+    run_id: uuid.UUID,
+    settings: Settings,
+    *,
+    mode: str = "auto",
+    skill_slug: str | None = None,
 ) -> None:
     """Run the graph in its own session, outside any request."""
     async with get_sessionmaker()() as session:
@@ -969,7 +998,9 @@ async def execute_run(
         if workflow is None:  # pragma: no cover - cascade deletes runs with workflows
             return
 
-        engine = await _build_engine(session, run, workflow, settings, mode=mode)
+        engine = await _build_engine(
+            session, run, workflow, settings, mode=mode, skill_slug=skill_slug
+        )
         if engine is not None:
             try:
                 await engine.execute()
