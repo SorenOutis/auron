@@ -10,6 +10,9 @@ export type Route =
   | { view: 'projects' }
   | { view: 'discovery' }
   | { view: 'library' }
+  | { view: 'writing' }
+  | { view: 'statistics' }
+  | { view: 'defense' }
   | { view: 'admin' }
 
 export const HOME: Route = { view: 'dashboard', conversationId: null }
@@ -46,6 +49,9 @@ export function parseRoute(hash: string): Route {
   if (head === 'projects') return { view: 'projects' }
   if (head === 'discovery') return { view: 'discovery' }
   if (head === 'library') return { view: 'library' }
+  if (head === 'writing') return { view: 'writing' }
+  if (head === 'statistics') return { view: 'statistics' }
+  if (head === 'defense') return { view: 'defense' }
   if (head === 'admin') return { view: 'admin' }
   return HOME
 }
@@ -70,6 +76,12 @@ export function routeHref(route: Route): string {
       return '#/discovery'
     case 'library':
       return '#/library'
+    case 'writing':
+      return '#/writing'
+    case 'statistics':
+      return '#/statistics'
+    case 'defense':
+      return '#/defense'
     case 'admin':
       return '#/admin'
   }

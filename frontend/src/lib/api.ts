@@ -603,6 +603,115 @@ export interface MatrixEntry {
   updated_at: string
 }
 
+export interface ResearchDocument {
+  id: string
+  project_id: string
+  title: string
+  kind: string
+  mime_type: string | null
+  original_filename: string | null
+  byte_size: number
+  status: string
+  extraction_warning: string | null
+  content_sha256: string | null
+  current_content?: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface DocumentVersion {
+  id: string
+  document_id: string
+  version_number: number
+  content: string
+  content_sha256: string
+  note: string | null
+  created_at: string
+}
+
+export interface DocumentChunkMatch {
+  id: string
+  document_id: string
+  document_title: string
+  chunk_index: number
+  page_number: number | null
+  section_label: string | null
+  content: string
+  score: number
+}
+
+export type StatsMethod = 'descriptive' | 'frequency' | 'crosstab' | 'correlation' | 'ttest_ind'
+
+export interface DatasetPreview {
+  document_id: string
+  title: string
+  row_count: number
+  column_count: number
+  columns: {
+    name: string
+    inferred_type: 'numeric' | 'categorical'
+    missing_count: number
+    non_missing_count: number
+    unique_count: number
+  }[]
+  preview_rows: Record<string, unknown>[]
+  warnings: string[]
+}
+
+export interface StatisticsAnalysis {
+  id: string
+  project_id: string
+  document_id: string
+  method: StatsMethod
+  columns_json: string[]
+  options_json: Record<string, unknown>
+  result_json: Record<string, unknown>
+  warnings_json: string[]
+  created_at: string
+}
+
+export interface DefenseSession {
+  id: string
+  project_id: string
+  document_id: string | null
+  status: 'active' | 'finished'
+  questions_json: { category: string; question: string; locator: string }[]
+  answers_json: {
+    question_index: number
+    answer: string
+    feedback: {
+      category: string
+      word_count: number
+      strengths: string[]
+      suggestions: string[]
+    }
+  }[]
+  summary_json: {
+    questions_total: number
+    questions_answered: number
+    completion_rate: number
+    recommended_review: string[]
+    disclaimer: string
+  } | null
+  disclaimer: string
+  created_at: string
+  updated_at: string
+}
+
+export interface IntegrityReport {
+  project_id: string
+  document_id: string | null
+  total_project_sources: number
+  findings: {
+    severity: 'high' | 'medium' | 'low'
+    category: string
+    message: string
+    remediation: string
+    reference: string | null
+  }[]
+  disclaimer: string
+}
+
 export interface CitationEntry {
   work_id: string
   title: string
@@ -818,6 +927,76 @@ export const api = {
 
   listProjectCitations: (projectId: string) =>
     request<CitationEntry[]>(`/api/projects/${projectId}/citations`),
+
+  listProjectDocuments: (projectId: string) =>
+    request<ResearchDocument[]>(`/api/projects/${projectId}/documents`),
+
+  createManuscript: (projectId: string, title: string, content: string, note?: string) =>
+    request<ResearchDocument>(`/api/projects/${projectId}/documents`, {
+      method: 'POST',
+      body: { title, content, note: note ?? null },
+    }),
+
+  uploadDocument: (projectId: string, filename: string, contentBase64: string, title?: string) =>
+    request<ResearchDocument>(`/api/projects/${projectId}/documents/upload`, {
+      method: 'POST',
+      body: { filename, content_base64: contentBase64, title: title ?? null },
+    }),
+
+  searchProjectDocuments: (projectId: string, q: string) =>
+    request<DocumentChunkMatch[]>(
+      `/api/projects/${projectId}/documents/search?q=${encodeURIComponent(q)}`,
+    ),
+
+  getDocument: (id: string) => request<ResearchDocument>(`/api/documents/${id}`),
+
+  deleteDocument: (id: string) => request<void>(`/api/documents/${id}`, { method: 'DELETE' }),
+
+  listDocumentVersions: (id: string) =>
+    request<DocumentVersion[]>(`/api/documents/${id}/versions`),
+
+  saveDocumentVersion: (id: string, content: string, note?: string) =>
+    request<DocumentVersion>(`/api/documents/${id}/versions`, {
+      method: 'POST',
+      body: { content, note: note ?? null },
+    }),
+
+  restoreDocumentVersion: (docId: string, versionId: string) =>
+    request<DocumentVersion>(`/api/documents/${docId}/restore/${versionId}`, {
+      method: 'POST',
+    }),
+
+  previewDataset: (documentId: string) =>
+    request<DatasetPreview>(`/api/datasets/${documentId}/preview`),
+
+  analyzeDataset: (documentId: string, method: StatsMethod, columns: string[]) =>
+    request<StatisticsAnalysis>(`/api/datasets/${documentId}/analyze`, {
+      method: 'POST',
+      body: { method, columns, options: {} },
+    }),
+
+  listProjectStatistics: (projectId: string) =>
+    request<StatisticsAnalysis[]>(`/api/projects/${projectId}/statistics`),
+
+  createDefenseSession: (projectId: string, documentId?: string | null, questionCount = 5) =>
+    request<DefenseSession>(`/api/projects/${projectId}/defense-sessions`, {
+      method: 'POST',
+      body: { document_id: documentId ?? null, question_count: questionCount },
+    }),
+
+  submitDefenseAnswer: (sessionId: string, questionIndex: number, answer: string) =>
+    request<DefenseSession>(`/api/defense-sessions/${sessionId}/answer`, {
+      method: 'POST',
+      body: { question_index: questionIndex, answer },
+    }),
+
+  finishDefenseSession: (sessionId: string) =>
+    request<DefenseSession>(`/api/defense-sessions/${sessionId}/finish`, { method: 'POST' }),
+
+  runIntegrityCheck: (projectId: string, documentId?: string | null) => {
+    const qs = documentId ? `?document_id=${encodeURIComponent(documentId)}` : ''
+    return request<IntegrityReport>(`/api/projects/${projectId}/integrity-check${qs}`)
+  },
 
   listWorkflows: (limit = 50, projectId?: string | null) => {
     const qs = projectId ? `&project_id=${encodeURIComponent(projectId)}` : ''

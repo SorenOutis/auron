@@ -88,6 +88,7 @@ class Settings(BaseSettings):
     verification_token_ttl_hours: int = Field(default=24, ge=1, le=168)
     password_reset_token_ttl_hours: int = Field(default=2, ge=1, le=24)
     public_base_url: str = "http://localhost:5173"
+    auron_storage_dir: str = "data/uploads"
 
     # --- Live monitoring (plan 11.2) ---
     #: Comment frame interval on the SSE stream, chosen to stay under the 60-second idle

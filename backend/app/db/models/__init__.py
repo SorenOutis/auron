@@ -6,6 +6,8 @@ from app.db.models.academic import (
     LiteratureMatrixEntry,
     ProjectSource,
 )
+from app.db.models.academic_tools import DefenseSession, StatisticsAnalysis
+from app.db.models.documents import DocumentChunk, DocumentVersion, ResearchDocument
 from app.db.models.eval_report import EvalReport
 from app.db.models.project import ResearchProject
 from app.db.models.provider_config import ProviderConfig
@@ -26,13 +28,18 @@ __all__ = [
     "AgentEvent",
     "AuditEvent",
     "AuthToken",
+    "DefenseSession",
+    "DocumentChunk",
+    "DocumentVersion",
     "EvalReport",
     "LibrarySource",
     "LiteratureMatrixEntry",
     "ProjectSource",
     "ProviderConfig",
+    "ResearchDocument",
     "ResearchProject",
     "Skill",
+    "StatisticsAnalysis",
     "StudentProfile",
     "User",
     "Workflow",
