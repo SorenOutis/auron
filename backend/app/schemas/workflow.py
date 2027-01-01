@@ -25,6 +25,7 @@ class WorkflowCreate(BaseModel):
         ),
     )
     instructions: str | None = Field(default=None, max_length=8000)
+    project_id: uuid.UUID | None = None
     primary_provider_id: uuid.UUID | None = None
     fallback_provider_id: uuid.UUID | None = None
     #: Per-workflow budget overrides. Values are captured into the run at start, so
@@ -63,6 +64,7 @@ class WorkflowOut(BaseModel):
     objective: str
     instructions: str | None
     status: str
+    project_id: uuid.UUID | None = None
     primary_provider_id: uuid.UUID | None
     fallback_provider_id: uuid.UUID | None
     created_at: datetime

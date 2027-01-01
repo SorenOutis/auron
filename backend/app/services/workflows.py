@@ -96,9 +96,16 @@ def _cursor(timestamp: datetime) -> str:
 
 
 async def list_workflows(
-    session: AsyncSession, user_id: uuid.UUID, *, limit: int = 20, cursor: str | None = None
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    *,
+    limit: int = 20,
+    cursor: str | None = None,
+    project_id: uuid.UUID | None = None,
 ) -> tuple[list[Workflow], str | None]:
     query = select(Workflow).where(Workflow.user_id == user_id)
+    if project_id is not None:
+        query = query.where(Workflow.project_id == project_id)
     if cursor:
         try:
             before = datetime.fromisoformat(cursor)
@@ -477,8 +484,15 @@ async def create_workflow(
         if config is None or config.user_id != user.id:
             raise NotFoundError(f"The {label} provider configuration was not found")
 
+    project_id = getattr(payload, "project_id", None)
+    if project_id is not None:
+        from app.services.projects import get_project
+
+        await get_project(session, user.id, project_id)
+
     workflow = Workflow(
         user_id=user.id,
+        project_id=project_id,
         title=payload.title.strip(),
         objective=_effective_objective(payload),
         instructions=(payload.instructions or "").strip() or None,
