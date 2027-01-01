@@ -245,13 +245,15 @@ export function ThinkingPanel({
         : 'Thought for a moment'
 
   const meta: string[] = []
-  if (progress.total > 0 && (working || waiting)) {
-    meta.push(`${progress.finished} of ${progress.total} steps`)
-  } else if (timeline.length > 0) {
-    meta.push(`${timeline.length} step${timeline.length === 1 ? '' : 's'}`)
+  if (open || working || waiting) {
+    if (progress.total > 0 && (working || waiting)) {
+      meta.push(`${progress.finished} of ${progress.total} steps`)
+    } else if (timeline.length > 0) {
+      meta.push(`${timeline.length} step${timeline.length === 1 ? '' : 's'}`)
+    }
+    if (working && elapsed !== null) meta.push(formatElapsed(elapsed))
+    if (tokens > 0) meta.push(`${tokens.toLocaleString()} tokens`)
   }
-  if (working && elapsed !== null) meta.push(formatElapsed(elapsed))
-  if (tokens > 0) meta.push(`${tokens.toLocaleString()} tokens`)
 
   return (
     <section className="mt-2.5">

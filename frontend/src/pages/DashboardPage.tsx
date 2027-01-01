@@ -423,10 +423,12 @@ export function DashboardPage({
               {conversationTitle ?? 'Conversation'}
             </h1>
             <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px] text-ink-600">
-              <span className="inline-flex items-center gap-1.5 rounded-md bg-badge px-2 py-0.5">
-                <span className={`glyph ${headerStatus.glyph}`} aria-hidden="true" />
-                <span className={headerStatus.tone}>{headerStatus.label}</span>
-              </span>
+              {headerStatus.label !== 'delivered' && (
+                <span className="inline-flex items-center gap-1.5 rounded-md bg-badge px-2 py-0.5">
+                  <span className={`glyph ${headerStatus.glyph}`} aria-hidden="true" />
+                  <span className={headerStatus.tone}>{headerStatus.label}</span>
+                </span>
+              )}
               {monitor.run !== null && (
                 <span>
                   {workflow !== null && workflow.runs.length > 1

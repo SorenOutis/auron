@@ -28,6 +28,20 @@ function wordCount(source: string): number {
   return source.split(/\s+/).filter(Boolean).length
 }
 
+/**
+ * Only offer Word/PDF/PPTX/Excel export for substantive deliverables (researched
+ * answers, long responses, or structured headings/tables), never for casual greetings.
+ */
+function isExportWorthy(run: RunDetail): boolean {
+  const text = (run.final_output ?? '').trim()
+  if (text === '') return false
+  if (run.sources.length > 0) return true
+  const words = wordCount(text)
+  if (words >= 100) return true
+  const structured = /^#{1,3}\s+/m.test(text) || /^\|.+\|$/m.test(text)
+  return structured && words >= 50
+}
+
 /** What to call the text in `final_output` before anyone approved it. */
 function outputLabel(run: RunDetail): string {
   if (run.awaiting_approval) return 'Draft · awaiting your decision'
@@ -128,15 +142,17 @@ export function AssistantTurn({
       <div className="min-w-0 flex-1 pt-0.5">
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
           <span className="text-[13.5px] font-semibold leading-none text-bone">Auron</span>
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-md bg-badge px-2 py-0.5 text-[10.5px] font-medium ${statusTone(run.status)}`}
-          >
-            <span className={`glyph ${statusGlyph(run.status)}`} aria-hidden="true" />
-            {label}
-            {current !== null && active && (
-              <span className="font-normal text-ink-500">· {current}</span>
-            )}
-          </span>
+          {run.status !== 'completed' && (
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-md bg-badge px-2 py-0.5 text-[10.5px] font-medium ${statusTone(run.status)}`}
+            >
+              <span className={`glyph ${statusGlyph(run.status)}`} aria-hidden="true" />
+              {label}
+              {current !== null && active && (
+                <span className="font-normal text-ink-500">· {current}</span>
+              )}
+            </span>
+          )}
           {active && (
             <span className="flex items-center gap-1.5 text-[10.5px] text-ink-600">
               <span
@@ -146,7 +162,7 @@ export function AssistantTurn({
               {streaming ? 'Live' : 'Reconnecting'}
             </span>
           )}
-          <span className="text-[10px] text-ink-600">
+          <span className="text-[10.5px] text-ink-600">
             {formatWhen(run.completed_at ?? run.started_at ?? run.created_at)}
           </span>
         </div>
@@ -162,24 +178,11 @@ export function AssistantTurn({
         />
 
         {run.final_output !== null ? (
-          <div className="mt-5">
-            <div className="flex items-center justify-between gap-4">
-              <span className="text-[11px] font-medium text-ink-500">{outputLabel(run)}</span>
-              <div className="flex items-center gap-2">
-                <span className="text-[10.5px] tabular-nums text-ink-600">
-                  {wordCount(run.final_output)} words
-                </span>
-                <button
-                  type="button"
-                  onClick={() => void copyAnswer()}
-                  aria-label="Copy answer"
-                  className="btn-quiet h-6 px-2 py-0 text-[10.5px]"
-                >
-                  {copied ? 'Copied' : 'Copy'}
-                </button>
-              </div>
-            </div>
-            <div className="mt-2.5 max-w-[68ch] text-[14.5px] leading-[1.72]">
+          <div className="mt-3">
+            {(run.awaiting_approval || active) && (
+              <p className="mb-1.5 text-[11px] font-medium text-ink-500">{outputLabel(run)}</p>
+            )}
+            <div className="max-w-[68ch] text-[14.5px] leading-[1.72]">
               <Markdown source={run.final_output} />
             </div>
             {canvasArtifact !== null && onOpenCanvas !== undefined && (
@@ -222,7 +225,8 @@ export function AssistantTurn({
 
         {isCurrent &&
           run.final_output !== null &&
-          (run.status === 'completed' || run.status === 'completed_with_findings') && (
+          (run.status === 'completed' || run.status === 'completed_with_findings') &&
+          isExportWorthy(run) && (
             <DocumentSuggestion
               artifacts={artifacts}
               generating={generatingArtifact}
@@ -390,34 +394,48 @@ export function AssistantTurn({
           </details>
         )}
 
-        <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-hairline pt-3">
-          <button type="button" onClick={onOpenRecord} className="btn-quiet">
-            Full record
-          </button>
+        <div className="mt-3 flex flex-wrap items-center gap-x-1 gap-y-1">
+          {run.final_output !== null && (
+            <button
+              type="button"
+              onClick={() => void copyAnswer()}
+              aria-label="Copy answer"
+              className="btn-quiet -ml-2 text-[11.5px]"
+            >
+              {copied ? 'Copied' : 'Copy'}
+            </button>
+          )}
           {active ? (
             <button
               type="button"
               onClick={onCancel}
               disabled={busy || cancelRequested}
-              className="btn-quiet"
+              className="btn-quiet text-[11.5px]"
             >
               {cancelRequested ? 'Cancelling…' : 'Cancel run'}
             </button>
           ) : (
             isCurrent &&
             run.awaiting_approval !== true && (
-              <button type="button" onClick={onRunAgain} disabled={busy} className="btn-quiet">
+              <button
+                type="button"
+                onClick={onRunAgain}
+                disabled={busy}
+                className="btn-quiet text-[11.5px]"
+              >
                 {busy ? 'Starting…' : 'Run again'}
               </button>
             )
           )}
-          <span className="ml-auto text-[10px] text-ink-600">
-            Run {run.run_number}
-            {workflow.runs.length > 1 && ` of ${workflow.runs.length}`} ·{' '}
-            {tokens.toLocaleString()} tokens
-            {lastReview !== undefined && ` · review · ${lastReview.verdict}`}
-            {run.fallback_used && <span className="text-ochre"> · fallback</span>}
-          </span>
+          <button type="button" onClick={onOpenRecord} className="btn-quiet text-[11.5px]">
+            Full record
+          </button>
+          {(lastReview !== undefined || run.fallback_used) && (
+            <span className="ml-auto text-[10.5px] text-ink-600">
+              {lastReview !== undefined && `review · ${lastReview.verdict}`}
+              {run.fallback_used && <span className="text-ochre"> · fallback</span>}
+            </span>
+          )}
         </div>
       </div>
     </article>
