@@ -557,6 +557,39 @@ describe('DashboardPage', () => {
     )
   })
 
+  it('hides the export card and delivered pill on short casual greetings', async () => {
+    const greetingWorkflow: Workflow = {
+      ...WORKFLOW,
+      id: 'w-greet',
+      title: 'hello',
+      objective: 'hello',
+      status: 'completed',
+    }
+    const greetingRun = {
+      ...RUN,
+      id: 'r-greet',
+      workflow_id: 'w-greet',
+      status: 'completed' as const,
+      final_output: "Hey there! How's it going? Let me know what you're curious about today.",
+      sources: [],
+    }
+    mockedApi.me.mockResolvedValue(USER)
+    mockedApi.listWorkflows.mockResolvedValue({ items: [greetingWorkflow], next_cursor: null })
+    mockedApi.getWorkflow.mockResolvedValue({
+      ...greetingWorkflow,
+      runs: [{ ...RUN_SUMMARY, id: 'r-greet', workflow_id: 'w-greet', status: 'completed' }],
+    })
+    mockedApi.getRun.mockResolvedValue(greetingRun)
+    mockedApi.listProviders.mockResolvedValue([PROVIDER])
+
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: /^hello/ }))
+
+    expect(await screen.findByText(/Hey there! How's it going/)).toBeTruthy()
+    expect(screen.queryByText('Take this answer with you?')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Copy answer' })).toBeTruthy()
+  })
+
   it('asks for a human decision inside the conversation', async () => {
     mockedApi.me.mockResolvedValue(USER)
     mockedApi.listWorkflows.mockResolvedValue({

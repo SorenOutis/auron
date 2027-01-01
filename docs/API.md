@@ -219,3 +219,12 @@ approving bytes it did not identify. A second decision on the same run is 409
 
 Read-only: the suite runs from the CLI (`python -m app.eval.cli`), because a five-task
 evaluation costs real money and should be an explicit act, not a button.
+
+## Skills
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/api/skills` | built-in `SKILL.md` playbooks plus the account's custom skills |
+| `POST` | `/api/skills` | create a custom skill (`slug`, `name`, `description`, `default_mode`, `instructions`) |
+| `PATCH` | `/api/skills/{id}` | update or enable/disable a custom skill; 404 for another account's |
+| `DELETE` | `/api/skills/{id}` | delete a custom skill; 204 |

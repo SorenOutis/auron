@@ -164,7 +164,7 @@ export function useRunMonitor(workflowId: string | null) {
   }, [runId, runIsActive, refresh])
 
   const startRun = useCallback(
-    async (message?: string, mode?: RunMode): Promise<boolean> => {
+    async (message?: string, mode?: RunMode, skillSlug?: string): Promise<boolean> => {
       if (workflowId === null) return false
       setBusy(true)
       setError(null)
@@ -174,6 +174,7 @@ export function useRunMonitor(workflowId: string | null) {
           crypto.randomUUID(),
           message,
           mode,
+          skillSlug,
         )
         selectedRunId.current = started.id
         await refresh(started.id)

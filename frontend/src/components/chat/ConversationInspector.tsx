@@ -1,4 +1,5 @@
 import type { ProviderConfig, RunDetail, WorkflowRunSummary, WorkflowSource } from '../../lib/api'
+import { estimateCostUsd, formatCostUsd } from '../../lib/costs'
 import { sourceHost } from '../../lib/sources'
 
 function CloseIcon() {
@@ -67,6 +68,7 @@ export function ConversationInspector({
   for (const detail of details) recorded.set(detail.id, detail)
   const tokensIn = [...recorded.values()].reduce((sum, run) => sum + run.tokens_in, 0)
   const tokensOut = [...recorded.values()].reduce((sum, run) => sum + run.tokens_out, 0)
+  const estCost = estimateCostUsd(provider?.model_name, provider?.provider_type, tokensIn, tokensOut)
   const sources = uniqueSources(details)
 
   return (
@@ -89,6 +91,14 @@ export function ConversationInspector({
           <Stat label="Sources" value={String(sources.length)} />
           <Stat label="Tokens in" value={tokensIn.toLocaleString()} />
           <Stat label="Tokens out" value={tokensOut.toLocaleString()} />
+          <div className="col-span-2 rounded-lg border border-hairline bg-surface px-3 py-2.5 flex items-baseline justify-between">
+            <dt className="text-[9.5px] font-semibold uppercase tracking-[0.07em] text-ink-600">
+              Est. cost
+            </dt>
+            <dd className="text-[14px] font-medium tabular-nums text-bone">
+              {formatCostUsd(estCost)}
+            </dd>
+          </div>
         </dl>
 
         <section className="mt-6">

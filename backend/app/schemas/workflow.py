@@ -285,6 +285,8 @@ class RunStartRequest(BaseModel):
     #: needed; chat skips search entirely; research runs fast search+write+fact_check;
     #: deep forces the full verified pipeline.
     mode: RunMode = "auto"
+    #: Optional skill slug (built-in or user-created) whose SKILL.md playbook guides this run.
+    skill_slug: str | None = Field(default=None, max_length=64)
 
     @field_validator("message")
     @classmethod

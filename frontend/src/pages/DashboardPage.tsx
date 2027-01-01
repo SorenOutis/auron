@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 
 import { ArtifactPreview, ArtifactPreviewSheet } from '../components/artifacts/ArtifactPreview'
+import { CanvasPreview, CanvasPreviewSheet } from '../components/artifacts/CanvasPreview'
 import { AssistantTurn } from '../components/chat/AssistantTurn'
 import { ChatComposer } from '../components/chat/ChatComposer'
 import { EarlierAnswer, IdleTurn, ThinkingTurn, UserTurn } from '../components/chat/ChatTurns'
@@ -10,8 +11,9 @@ import { SourcePreview, SourcePreviewSheet } from '../components/sources/SourceP
 import { describeError } from '../features/auth/auth-context'
 import { useRunMonitor } from '../features/runs/useRunMonitor'
 import { api } from '../lib/api'
-import type { ProviderConfig, RunDetail, RunMode, Workflow, WorkflowSource } from '../lib/api'
+import type { ProviderConfig, RunDetail, RunMode, Skill, Workflow, WorkflowSource } from '../lib/api'
 import type { Artifact, ArtifactFormat } from '../lib/artifacts'
+import type { ChatArtifact } from '../lib/chatArtifacts'
 import {
   deriveTitle,
   isActiveStatus,
@@ -24,6 +26,7 @@ import {
 type PreviewTarget =
   | { kind: 'source'; source: WorkflowSource }
   | { kind: 'artifact'; artifact: Artifact }
+  | { kind: 'canvas'; artifact: ChatArtifact }
 
 export function DashboardPage({
   conversationId,
@@ -47,11 +50,14 @@ export function DashboardPage({
   const [providers, setProviders] = useState<ProviderConfig[] | null>(null)
   const [prompt, setPrompt] = useState('')
   const [mode, setMode] = useState<RunMode>('auto')
+  const [skills, setSkills] = useState<Skill[]>([])
+  const [selectedSkill, setSelectedSkill] = useState<Skill | null>(null)
   const [sending, setSending] = useState(false)
   const [sendError, setSendError] = useState<string | null>(null)
   const [pendingPrompt, setPendingPrompt] = useState<string | null>(null)
   const [pendingStartId, setPendingStartId] = useState<string | null>(null)
   const pendingStartMode = useRef<RunMode>('auto')
+  const pendingStartSkill = useRef<string | undefined>(undefined)
   const [preview, setPreview] = useState<PreviewTarget | null>(null)
   //: The inspector is a rail, not a popover: it stays open while the reader checks one
   //: source after another, and closing a source preview returns to it.
@@ -125,8 +131,24 @@ export function DashboardPage({
     if (workflow === null) return
     setPendingStartId(null)
     if (workflow.runs.length > 0) return
-    void startRun(undefined, pendingStartMode.current)
+    void startRun(undefined, pendingStartMode.current, pendingStartSkill.current)
   }, [conversationId, pendingStartId, workflow, startRun])
+
+  useEffect(() => {
+    let active = true
+    const loadSkills = api.listSkills
+    if (typeof loadSkills !== 'function') return
+    void loadSkills()
+      .then((res) => {
+        if (active) setSkills(res.items)
+      })
+      .catch(() => {
+        // Skills are optional enhancement; chat continues cleanly if unavailable.
+      })
+    return () => {
+      active = false
+    }
+  }, [])
 
   // Leaving a conversation ends whatever the composer was waiting on. Without this, a
   // send that finished as the reader moved on would reappear under the next new chat.
@@ -327,11 +349,13 @@ export function DashboardPage({
     }
   }
 
-  const send = async () => {
-    const message = prompt.trim()
+  const sendMessage = async (rawMessage: string, targetMode: RunMode = mode) => {
+    const message = rawMessage.trim()
     if (message === '' || sending) return
     setSending(true)
     setSendError(null)
+    pinnedToBottom.current = true
+    setShowJumpToLatest(false)
     setPendingPrompt(message)
     setPrompt('')
     try {
@@ -339,7 +363,7 @@ export function DashboardPage({
         // A conversation is a workflow. A follow-up adds the next run to it, so the
         // earlier answer, sources and record stay in one thread instead of becoming a
         // second conversation in the sidebar.
-        const started = await monitor.startRun(message, mode)
+        const started = await monitor.startRun(message, targetMode, selectedSkill?.slug)
         setPendingPrompt(null)
         if (!started) setPrompt(message)
         return
@@ -348,7 +372,8 @@ export function DashboardPage({
         title: deriveTitle(message),
         ...(message.length >= 10 ? { objective: message } : {}),
       })
-      pendingStartMode.current = mode
+      pendingStartMode.current = targetMode
+      pendingStartSkill.current = selectedSkill?.slug
       setPendingStartId(workflow.id)
       onStartConversation(workflow)
       await onConversationsChanged()
@@ -360,6 +385,8 @@ export function DashboardPage({
       setSending(false)
     }
   }
+
+  const send = () => sendMessage(prompt, mode)
 
   const provider = providers?.find((item) => item.is_default) ?? providers?.[0]
   const conversationTitle =
@@ -400,10 +427,12 @@ export function DashboardPage({
               {conversationTitle ?? 'Conversation'}
             </h1>
             <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px] text-ink-600">
-              <span className="inline-flex items-center gap-1.5 rounded-md bg-badge px-2 py-0.5">
-                <span className={`glyph ${headerStatus.glyph}`} aria-hidden="true" />
-                <span className={headerStatus.tone}>{headerStatus.label}</span>
-              </span>
+              {headerStatus.label !== 'delivered' && (
+                <span className="inline-flex items-center gap-1.5 rounded-md bg-badge px-2 py-0.5">
+                  <span className={`glyph ${headerStatus.glyph}`} aria-hidden="true" />
+                  <span className={headerStatus.tone}>{headerStatus.label}</span>
+                </span>
+              )}
               {monitor.run !== null && (
                 <span>
                   {workflow !== null && workflow.runs.length > 1
@@ -458,8 +487,13 @@ export function DashboardPage({
               <Welcome
                 provider={provider}
                 providersLoaded={providers !== null}
-                onPick={(suggestion) => {
+                onPick={(suggestion, suggestedMode, skillSlug) => {
                   setPrompt(suggestion)
+                  if (suggestedMode !== undefined) setMode(suggestedMode)
+                  if (skillSlug !== undefined) {
+                    const found = skills.find((s) => s.slug === skillSlug && s.is_enabled)
+                    if (found !== undefined) setSelectedSkill(found)
+                  }
                   setSendError(null)
                 }}
                 onManageProviders={onManageProviders}
@@ -529,6 +563,11 @@ export function DashboardPage({
                           artifactError={live ? artifactError : null}
                           onGenerateArtifact={(format) => void generateArtifact(format)}
                           onPreviewArtifact={(artifact) => setPreview({ kind: 'artifact', artifact })}
+                          onOpenCanvas={(artifact) => setPreview({ kind: 'canvas', artifact })}
+                          onFollowUp={(nextPrompt, nextMode) => {
+                            if (nextMode !== undefined) setMode(nextMode)
+                            void sendMessage(nextPrompt, nextMode ?? mode)
+                          }}
                         />
                       ) : monitor.run === null && newest ? (
                         <ThinkingTurn />
@@ -606,6 +645,9 @@ export function DashboardPage({
         onSubmit={() => void send()}
         mode={mode}
         onModeChange={setMode}
+        skills={skills}
+        selectedSkill={selectedSkill}
+        onSkillChange={setSelectedSkill}
         disabled={sending}
         autoFocus={conversationId === null}
         note={
@@ -640,13 +682,23 @@ export function DashboardPage({
         )}
 
         {preview !== null &&
-          (preview.kind === 'source' || (workflow !== null && monitor.run !== null)) && (
+          (preview.kind === 'source' ||
+            preview.kind === 'canvas' ||
+            (workflow !== null && monitor.run !== null)) && (
             <aside
-              aria-label={preview.kind === 'source' ? 'Source preview' : 'Document preview'}
-              className="hidden w-[360px] shrink-0 border-l border-hairline bg-canvas-subtle xl:flex xl:min-h-0 xl:flex-col"
+              aria-label={
+                preview.kind === 'source'
+                  ? 'Source preview'
+                  : preview.kind === 'canvas'
+                    ? 'Canvas preview'
+                    : 'Document preview'
+              }
+              className="hidden shrink-0 border-l border-hairline bg-canvas-subtle lg:flex lg:min-h-0 lg:w-[440px] lg:flex-col xl:w-[480px]"
             >
               {preview.kind === 'source' ? (
                 <SourcePreview source={preview.source} onClose={() => setPreview(null)} />
+              ) : preview.kind === 'canvas' ? (
+                <CanvasPreview artifact={preview.artifact} onClose={() => setPreview(null)} />
               ) : (
                 workflow !== null &&
                 monitor.run !== null && (
@@ -664,6 +716,9 @@ export function DashboardPage({
 
       {preview !== null && preview.kind === 'source' && (
         <SourcePreviewSheet source={preview.source} onClose={() => setPreview(null)} />
+      )}
+      {preview !== null && preview.kind === 'canvas' && (
+        <CanvasPreviewSheet artifact={preview.artifact} onClose={() => setPreview(null)} />
       )}
       {preview !== null &&
         preview.kind === 'artifact' &&

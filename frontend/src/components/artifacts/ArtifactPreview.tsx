@@ -293,11 +293,11 @@ export function ArtifactPreview({
       </div>
 
       {artifact.format === 'pdf' ? (
-        <div className="min-h-0 flex-1 bg-[#2a2825] p-2">
+        <div className="min-h-0 flex-1 bg-paper-backdrop p-2.5">
           <iframe
             src={artifact.url}
             title={artifact.filename}
-            className="h-full w-full rounded-md bg-white"
+            className="h-full w-full rounded-lg border border-hairline bg-white shadow-card"
           />
         </div>
       ) : artifact.format === 'xlsx' ? (
@@ -309,15 +309,27 @@ export function ArtifactPreview({
       )}
 
       <div className="shrink-0 border-t border-hairline p-4">
-        <a
-          href={artifact.url}
-          download={artifact.filename}
-          className="btn btn-primary w-full justify-center"
-        >
-          Download {info.label}
-          <DownloadIcon />
-        </a>
-        <p className="mt-2 text-center text-[9px] text-ink-600">
+        <div className="flex items-center gap-2">
+          <a
+            href={artifact.url}
+            download={artifact.filename}
+            className="btn btn-primary flex-1 justify-center"
+          >
+            Download {info.label}
+            <DownloadIcon />
+          </a>
+          {artifact.format === 'pdf' && (
+            <a
+              href={artifact.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn shrink-0"
+            >
+              Open
+            </a>
+          )}
+        </div>
+        <p className="mt-2 text-center text-[9.5px] text-ink-600">
           {info.noun} · {info.extension} · generated from this run
         </p>
       </div>

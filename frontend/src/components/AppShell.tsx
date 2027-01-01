@@ -18,7 +18,7 @@ import {
   statusWord,
 } from '../lib/status'
 
-export type View = 'dashboard' | 'providers' | 'evals' | 'workflow'
+export type View = 'dashboard' | 'providers' | 'evals' | 'skills' | 'workflow'
 
 // The workflow view is reached from a conversation, so it is not a nav destination.
 const NAV: {
@@ -28,6 +28,7 @@ const NAV: {
   icon: () => ReactNode
 }[] = [
   { view: 'providers', label: 'Providers', hint: 'Models and fallbacks', icon: ProvidersIcon },
+  { view: 'skills', label: 'Skills', hint: 'Reusable playbooks', icon: SkillsIcon },
   { view: 'evals', label: 'Evaluations', hint: 'Stored suite reports', icon: EvalsIcon },
 ]
 
@@ -147,6 +148,23 @@ function ProvidersIcon() {
       <path d="M9 2.5 15.5 6 9 9.5 2.5 6 9 2.5Z" />
       <path d="m2.5 9 6.5 3.5L15.5 9" />
       <path d="m2.5 12 6.5 3.5L15.5 12" />
+    </svg>
+  )
+}
+
+function SkillsIcon() {
+  return (
+    <svg
+      viewBox="0 0 18 18"
+      className="size-[15px]"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M9 2.25 10.7 6.8l4.55 1.7-4.55 1.7L9 14.75l-1.7-4.55-4.55-1.7 4.55-1.7L9 2.25Z" />
     </svg>
   )
 }
@@ -640,6 +658,13 @@ export function AppShell({
         action: () => onNavigate('providers'),
       },
       {
+        id: 'nav:skills',
+        label: 'Open Skills',
+        group: 'Navigate',
+        hint: 'Reusable playbooks',
+        action: () => onNavigate('skills'),
+      },
+      {
         id: 'nav:evals',
         label: 'Open Evaluations',
         group: 'Navigate',
@@ -693,11 +718,13 @@ export function AppShell({
   const pageLabel =
     current === 'providers'
       ? 'Model providers'
-      : current === 'evals'
-        ? 'Evaluations'
-        : current === 'workflow'
-          ? 'Full record'
-          : null
+      : current === 'skills'
+        ? 'Skills'
+        : current === 'evals'
+          ? 'Evaluations'
+          : current === 'workflow'
+            ? 'Full record'
+            : null
 
   return (
     <div className="h-full bg-canvas">

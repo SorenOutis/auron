@@ -399,6 +399,40 @@ export interface EvalReport extends EvalReportSummary {
   notes: string[]
 }
 
+export interface Skill {
+  id: string | null
+  slug: string
+  name: string
+  description: string
+  default_mode: RunMode
+  instructions: string
+  is_enabled: boolean
+  is_builtin: boolean
+  created_at?: string | null
+  updated_at?: string | null
+}
+
+export interface SkillCreateInput {
+  slug: string
+  name: string
+  description: string
+  default_mode: RunMode
+  instructions: string
+  is_enabled?: boolean
+}
+
+export interface SkillUpdateInput {
+  name?: string
+  description?: string
+  default_mode?: RunMode
+  instructions?: string
+  is_enabled?: boolean
+}
+
+export interface SkillList {
+  items: Skill[]
+}
+
 export interface EvalReportList {
   items: EvalReportSummary[]
   total: number
@@ -460,14 +494,24 @@ export const api = {
 
   // The idempotency key is generated per click, so a double-click returns the first
   // run instead of spending the budget twice (plan 11.1).
-  startRun: (id: string, idempotencyKey: string, message?: string, mode?: RunMode) =>
+  startRun: (
+    id: string,
+    idempotencyKey: string,
+    message?: string,
+    mode?: RunMode,
+    skillSlug?: string,
+  ) =>
     request<{ run: WorkflowRunSummary; created: boolean }>(`/api/workflows/${id}/run`, {
       method: 'POST',
       headers: { 'Idempotency-Key': idempotencyKey },
       body:
-        message === undefined && mode === undefined
+        message === undefined && mode === undefined && skillSlug === undefined
           ? undefined
-          : { ...(message !== undefined ? { message } : {}), ...(mode !== undefined ? { mode } : {}) },
+          : {
+              ...(message !== undefined ? { message } : {}),
+              ...(mode !== undefined ? { mode } : {}),
+              ...(skillSlug !== undefined ? { skill_slug: skillSlug } : {}),
+            },
     }),
 
   getRun: (id: string) => request<RunDetail>(`/api/runs/${id}`),
@@ -533,6 +577,17 @@ export const api = {
   listEvals: () => request<EvalReportList>('/api/evals'),
 
   getEval: (id: string) => request<EvalReport>(`/api/evals/${id}`),
+
+  /** Built-in SKILL.md playbooks and user-created custom skills. */
+  listSkills: () => request<SkillList>('/api/skills'),
+
+  createSkill: (input: SkillCreateInput) =>
+    request<Skill>('/api/skills', { method: 'POST', body: input }),
+
+  updateSkill: (id: string, input: SkillUpdateInput) =>
+    request<Skill>(`/api/skills/${id}`, { method: 'PATCH', body: input }),
+
+  deleteSkill: (id: string) => request<void>(`/api/skills/${id}`, { method: 'DELETE' }),
 
   cancelRun: (id: string) =>
     request<{ run: WorkflowRunSummary; cancellation_requested: boolean }>(

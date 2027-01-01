@@ -31,7 +31,7 @@ from app.services.export import (
 )
 
 BlockKind = Literal[
-    "h1", "h2", "h3", "para", "quote", "bullets", "numbers", "table", "rule", "meta"
+    "h1", "h2", "h3", "para", "quote", "code", "bullets", "numbers", "table", "rule", "meta"
 ]
 
 
@@ -50,22 +50,21 @@ class Block:
 # --- inline markdown ------------------------------------------------------
 
 
-_INLINE = re.compile(r"(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\))")
+_INLINE = re.compile(
+    r"(\*\*[^*]+\*\*|\*(?!\s)[^*\n]+(?<!\s)\*|`[^`]+`|\[[^\]]+\]\([^)]+\))"
+)
 
 
 def inline_segments(text: str) -> list[tuple[str, str, str | None]]:
-    """Split one line into `(text, style, href)` runs.
-
-    Styles are the ones a reader would miss if they vanished: strong, code, and a link.
-    Emphasis is deliberately not supported — the deliverables use `**` and backticks, and
-    a half-parser that mangles a stray asterisk is worse than one that leaves it alone.
-    """
+    """Split one line into `(text, style, href)` runs."""
     segments: list[tuple[str, str, str | None]] = []
     for part in _INLINE.split(text):
         if part == "":
             continue
         if part.startswith("**") and part.endswith("**") and len(part) > 4:
             segments.append((part[2:-2], "strong", None))
+        elif part.startswith("*") and part.endswith("*") and len(part) > 2:
+            segments.append((part[1:-1], "italic", None))
         elif part.startswith("`") and part.endswith("`") and len(part) > 2:
             segments.append((part[1:-1], "code", None))
         elif (match := re.fullmatch(r"\[([^\]]+)\]\(([^)]+)\)", part)) is not None:
@@ -139,12 +138,27 @@ def draft_blocks(markdown: str) -> list[Block]:
         flush_quote()
         flush_table()
 
-    for raw in markdown.splitlines():
+    lines = markdown.splitlines()
+    idx = 0
+    while idx < len(lines):
+        raw = lines[idx]
         line = raw.rstrip()
         stripped = line.strip()
 
+        if stripped.startswith("```"):
+            flush_all()
+            code_lines: list[str] = []
+            idx += 1
+            while idx < len(lines) and not lines[idx].strip().startswith("```"):
+                code_lines.append(lines[idx].rstrip())
+                idx += 1
+            blocks.append(Block("code", "\n".join(code_lines)))
+            idx += 1
+            continue
+
         if _is_table_rule(stripped):
             # The `|---|` row is punctuation, not data: the header is already in hand.
+            idx += 1
             continue
         if stripped.startswith("|"):
             flush_paragraph()
@@ -152,15 +166,18 @@ def draft_blocks(markdown: str) -> list[Block]:
             flush_numbers()
             flush_quote()
             table.append(_table_cells(stripped))
+            idx += 1
             continue
         flush_table()
 
         if stripped == "":
             flush_all()
+            idx += 1
             continue
         if re.fullmatch(r"-{3,}|\*{3,}|_{3,}", stripped):
             flush_all()
             blocks.append(Block("rule"))
+            idx += 1
             continue
         if heading := re.match(r"^(#{1,6})\s+(.*)$", stripped):
             flush_all()
@@ -169,30 +186,35 @@ def draft_blocks(markdown: str) -> list[Block]:
             # a sibling of "Deliverable" instead of part of it.
             level = min(len(heading.group(1)) + 1, 3)
             blocks.append(Block(f"h{level}", heading.group(2).strip()))
+            idx += 1
             continue
         if stripped.startswith(">"):
             flush_paragraph()
             flush_bullets()
             flush_numbers()
             quote.append(stripped.lstrip("> ").strip())
+            idx += 1
             continue
         if marker := re.match(r"^[-*+]\s+(.*)$", stripped):
             flush_paragraph()
             flush_numbers()
             flush_quote()
             bullets.append(marker.group(1).strip())
+            idx += 1
             continue
         if marker := re.match(r"^\d+[.)]\s+(.*)$", stripped):
             flush_paragraph()
             flush_bullets()
             flush_quote()
             numbers.append(marker.group(1).strip())
+            idx += 1
             continue
 
         flush_bullets()
         flush_numbers()
         flush_quote()
         paragraph.append(stripped)
+        idx += 1
 
     flush_all()
     return blocks
@@ -216,10 +238,13 @@ def build_outline(
     approvals: list[dict[str, Any]] | None = None,
 ) -> list[Block]:
     blocks: list[Block] = []
-    blocks.append(Block("h1", plain(str(workflow.get("title") or "Untitled workflow"))))
+    title_text = plain(str(workflow.get("title") or "Untitled workflow"))
+    blocks.append(Block("h1", title_text))
 
-    objective = str(workflow.get("objective") or "").strip()
-    if objective:
+    # Prefer this run's prompt on follow-up turns so a chat that started with "hello"
+    # does not print "hello" as the subtitle of a deep research PDF.
+    objective = str(run.get("request_text") or workflow.get("objective") or "").strip()
+    if objective and objective.lower() != title_text.strip().lower():
         blocks.append(Block("quote", objective))
 
     status = str(run.get("status", "unknown"))
@@ -423,6 +448,8 @@ def _docx_runs(paragraph, text: str, *, size: float | None = None) -> None:
             run.font.name = "Consolas"
             run.font.size = Pt((size or 10.5) - 1)
             run.font.color.rgb = RGBColor(*_INK)
+        elif style == "italic":
+            run.italic = True
         elif style == "link":
             run.underline = True
             run.font.color.rgb = RGBColor(*_INK)
@@ -485,6 +512,12 @@ def render_docx(outline: list[Block], *, title: str) -> bytes:
             style = "List Bullet" if block.kind == "bullets" else "List Number"
             for item in block.items:
                 _docx_runs(document.add_paragraph(style=style), item)
+        elif block.kind == "code":
+            paragraph = document.add_paragraph()
+            run = paragraph.add_run(block.text)
+            run.font.name = "Consolas"
+            run.font.size = Pt(8.5)
+            run.font.color.rgb = RGBColor(*_INK)
         elif block.kind == "rule":
             paragraph = document.add_paragraph()
             paragraph.add_run("─" * 30)
@@ -523,20 +556,32 @@ def render_docx(outline: list[Block], *, title: str) -> bytes:
 #: WinAnsi cannot represent these, and the standard fonts are the only ones available, so
 #: the obvious equivalents are substituted rather than guessed at in a different typeface.
 _PDF_TRANSLITERATE = {
+    "\u2010": "-",
+    "\u2011": "-",
+    "\u2012": "-",
+    "\u2013": "-",
+    "\u2014": "—",
+    "\u2015": "--",
     "\u2018": "'",
     "\u2019": "'",
     "\u201c": '"',
     "\u201d": '"',
-    "\u2013": "-",
-    "\u2014": "—",
-    "\u2026": "...",
     "\u2022": "-",
+    "\u2026": "...",
+    "\u202f": " ",
+    "\u2009": " ",
+    "\u200b": "",
     "\u00a0": " ",
+    "\u00ad": "",
+    "\ufeff": "",
     "\u2192": "->",
     "\u2190": "<-",
+    "\u2260": "!=",
     "\u2264": "<=",
     "\u2265": ">=",
     "\u2212": "-",
+    "\u00d7": "x",
+    "\u25cf": "-",
     "\u2713": "yes",
     "\u2717": "no",
     "\u00b7": "·",
@@ -561,18 +606,53 @@ def pdf_safe(text: str) -> str:
 
 def _pdf_markup(text: str) -> str:
     """Escape for reportlab's mini-HTML and keep the emphasis a reader would miss."""
+    # Convert literal HTML line breaks emitted by models inside markdown table cells.
+    normalised = re.sub(r"<br\s*/?>", "\n", text, flags=re.I)
     pieces: list[str] = []
-    for segment, style, href in inline_segments(text):
-        escaped = pdf_safe(segment).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    for segment, style, href in inline_segments(normalised):
+        escaped = (
+            pdf_safe(segment)
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\n", "<br/>")
+        )
         if style == "strong":
             pieces.append(f"<b>{escaped}</b>")
+        elif style == "italic":
+            pieces.append(f"<i>{escaped}</i>")
         elif style == "code":
-            pieces.append(f'<font face="Courier">{escaped}</font>')
+            pieces.append(f'<font face="Courier" size="7.6">{escaped}</font>')
         elif style == "link" and href:
-            pieces.append(f'<link href="{pdf_safe(href)}">{escaped}</link>')
+            safe_href = pdf_safe(href).replace("&", "&amp;").replace('"', "&quot;")
+            pieces.append(f'<link href="{safe_href}">{escaped}</link>')
         else:
             pieces.append(escaped)
     return "".join(pieces)
+
+
+def _auto_col_widths(headers: list[str], rows: list[list[str]]) -> list[float]:
+    """Compute proportional column widths from text length so cells wrap gracefully."""
+    ncols = max(1, len(headers))
+    if ncols == 1:
+        return [1.0]
+    raw: list[float] = []
+    for col in range(ncols):
+        lengths = [len(plain(headers[col]))]
+        for row in rows:
+            cell = row[col] if col < len(row) else ""
+            lengths.append(len(plain(cell)))
+        lengths.sort()
+        # Use 75th percentile so a single outlier does not starve sibling columns.
+        p75 = lengths[int(0.75 * (len(lengths) - 1))]
+        raw.append(float(max(10, min(90, p75))))
+    total = sum(raw) or 1.0
+    weights = [w / total for w in raw]
+    floor = min(0.14, 0.8 / ncols)
+    cap = 0.56
+    clamped = [min(cap, max(floor, w)) for w in weights]
+    clamped_total = sum(clamped) or 1.0
+    return [w / clamped_total for w in clamped]
 
 
 def render_pdf(outline: list[Block], *, title: str) -> bytes:
@@ -592,43 +672,170 @@ def render_pdf(outline: list[Block], *, title: str) -> bytes:
         TableStyle,
     )
 
-    ink = colors.HexColor("#1D1B18")
-    muted = colors.HexColor("#6B655C")
-    hairline = colors.HexColor(_HAIRLINE)
+    ink = colors.HexColor("#181715")
+    body_ink = colors.HexColor("#33302B")
+    muted = colors.HexColor("#6D675E")
+    hairline = colors.HexColor("#E4DFD6")
+    header_bg = colors.HexColor("#F3F0EA")
+    stripe_bg = colors.HexColor("#FAF9F6")
+    meta_bg = colors.HexColor("#F6F4F0")
+    code_bg = colors.HexColor("#F4F2EE")
+    ember = colors.HexColor("#D45A33")
 
     base = ParagraphStyle(
-        "body", fontName="Helvetica", fontSize=9.6, leading=14, textColor=ink, alignment=TA_LEFT
+        "body",
+        fontName="Helvetica",
+        fontSize=9.2,
+        leading=13.6,
+        spaceAfter=5,
+        textColor=body_ink,
+        alignment=TA_LEFT,
     )
     styles = {
         "h1": ParagraphStyle(
-            "h1", parent=base, fontName="Times-Bold", fontSize=21, leading=25, spaceAfter=6
+            "h1",
+            parent=base,
+            fontName="Helvetica-Bold",
+            fontSize=19,
+            leading=23,
+            textColor=ink,
+            spaceAfter=5,
         ),
         "h2": ParagraphStyle(
             "h2",
             parent=base,
-            fontName="Times-Bold",
-            fontSize=13.5,
-            leading=17,
-            spaceBefore=16,
+            fontName="Helvetica-Bold",
+            fontSize=12.5,
+            leading=16.5,
+            textColor=ink,
+            spaceBefore=14,
             spaceAfter=5,
+            keepWithNext=True,
         ),
         "h3": ParagraphStyle(
-            "h3", parent=base, fontName="Times-Bold", fontSize=11.5, leading=15, spaceBefore=10
+            "h3",
+            parent=base,
+            fontName="Helvetica-Bold",
+            fontSize=10.5,
+            leading=14,
+            textColor=ink,
+            spaceBefore=10,
+            spaceAfter=3,
+            keepWithNext=True,
         ),
         "para": base,
         "quote": ParagraphStyle(
-            "quote", parent=base, fontName="Helvetica-Oblique", textColor=muted, leftIndent=8
+            "quote",
+            parent=base,
+            fontName="Helvetica-Oblique",
+            fontSize=9.2,
+            leading=13.5,
+            textColor=muted,
+            leftIndent=8,
+            spaceAfter=6,
         ),
         "meta": ParagraphStyle(
-            "meta", parent=base, fontName="Courier", fontSize=8, leading=12, textColor=muted
+            "meta",
+            parent=base,
+            fontName="Courier",
+            fontSize=7.4,
+            leading=11,
+            textColor=muted,
+            spaceAfter=0,
         ),
-        "bullet": base,
+        "bullet": ParagraphStyle("bullet", parent=base, spaceAfter=2.5),
     }
+    eyebrow_style = ParagraphStyle(
+        "eyebrow",
+        parent=base,
+        fontName="Helvetica-Bold",
+        fontSize=7.2,
+        leading=10,
+        textColor=ember,
+        spaceAfter=3,
+    )
+    th_style = ParagraphStyle(
+        "th",
+        parent=base,
+        fontName="Helvetica-Bold",
+        fontSize=7.8,
+        leading=10.5,
+        textColor=ink,
+        spaceAfter=0,
+        splitLongWords=True,
+    )
+    td_style = ParagraphStyle(
+        "td",
+        parent=base,
+        fontName="Helvetica",
+        fontSize=7.8,
+        leading=11,
+        textColor=body_ink,
+        spaceAfter=0,
+        splitLongWords=True,
+    )
+    code_style = ParagraphStyle(
+        "code",
+        parent=base,
+        fontName="Courier",
+        fontSize=7.6,
+        leading=10.8,
+        textColor=ink,
+        spaceAfter=0,
+        splitLongWords=True,
+    )
 
-    available = A4[0] - 44 * mm
-    story: list[Any] = []
+    available = A4[0] - 40 * mm
+    story: list[Any] = [
+        HRFlowable(width="100%", color=ember, thickness=1.5, spaceAfter=8),
+        Paragraph("AURON  ·  REPORT", eyebrow_style),
+    ]
     for block in outline:
-        if block.kind in styles:
+        if block.kind == "meta":
+            card = Table(
+                [[Paragraph(_pdf_markup(block.text), styles["meta"])]],
+                colWidths=[available],
+            )
+            card.setStyle(
+                TableStyle(
+                    [
+                        ("BACKGROUND", (0, 0), (-1, -1), meta_bg),
+                        ("BOX", (0, 0), (-1, -1), 0.5, hairline),
+                        ("TOPPADDING", (0, 0), (-1, -1), 4),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                        ("LEFTPADDING", (0, 0), (-1, -1), 7),
+                        ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+                    ]
+                )
+            )
+            story.append(card)
+            story.append(Spacer(1, 3))
+        elif block.kind == "code":
+            escaped_code = (
+                pdf_safe(block.text)
+                .replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace(" ", "&nbsp;")
+                .replace("\n", "<br/>")
+            )
+            box = Table([[Paragraph(escaped_code, code_style)]], colWidths=[available])
+            box.setStyle(
+                TableStyle(
+                    [
+                        ("BACKGROUND", (0, 0), (-1, -1), code_bg),
+                        ("LINEBEFORE", (0, 0), (0, -1), 2, ember),
+                        ("BOX", (0, 0), (-1, -1), 0.4, hairline),
+                        ("TOPPADDING", (0, 0), (-1, -1), 6),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+                        ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                        ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+                    ]
+                )
+            )
+            story.append(box)
+            story.append(Spacer(1, 7))
+        elif block.kind in styles:
             story.append(Paragraph(_pdf_markup(block.text), styles[block.kind]))
         elif block.kind in ("bullets", "numbers"):
             story.append(
@@ -640,56 +847,72 @@ def render_pdf(outline: list[Block], *, title: str) -> bytes:
                     bulletType="bullet" if block.kind == "bullets" else "1",
                     bulletFontSize=7,
                     leftIndent=14,
+                    spaceAfter=4,
                 )
             )
         elif block.kind == "rule":
-            story.append(HRFlowable(width="100%", color=hairline, thickness=0.6))
+            story.append(
+                HRFlowable(
+                    width="100%", color=hairline, thickness=0.6, spaceBefore=6, spaceAfter=6
+                )
+            )
         elif block.kind == "table":
-            data = [block.headers] + block.rows
-            weights = block.widths or [1.0 / len(block.headers)] * len(block.headers)
+            ncols = max(1, len(block.headers))
+            norm_rows = [(row + [""] * ncols)[:ncols] for row in block.rows]
+            # Wrap EVERY cell in a Paragraph so markup renders and text wraps inside columns.
+            header_cells = [Paragraph(_pdf_markup(cell), th_style) for cell in block.headers]
+            body_rows = [
+                [Paragraph(_pdf_markup(cell), td_style) for cell in row]
+                for row in norm_rows
+            ]
+            data = [header_cells] + body_rows
+            weights = block.widths or _auto_col_widths(block.headers, norm_rows)
             table = Table(
-                [[_pdf_markup(cell) for cell in row] for row in data],
+                data,
                 colWidths=[available * weight for weight in weights],
                 repeatRows=1,
                 hAlign="LEFT",
+                splitByRow=1,
             )
             table.setStyle(
                 TableStyle(
                     [
-                        ("FONT", (0, 0), (-1, 0), "Courier", 7.2),
-                        ("TEXTCOLOR", (0, 0), (-1, 0), muted),
-                        ("FONT", (0, 1), (-1, -1), "Helvetica", 7.8),
-                        ("TEXTCOLOR", (0, 1), (-1, -1), ink),
-                        ("LINEBELOW", (0, 0), (-1, 0), 0.6, ink),
+                        ("BACKGROUND", (0, 0), (-1, 0), header_bg),
+                        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, stripe_bg]),
+                        ("LINEABOVE", (0, 0), (-1, 0), 0.7, ink),
+                        ("LINEBELOW", (0, 0), (-1, 0), 0.7, ink),
                         ("LINEBELOW", (0, 1), (-1, -1), 0.4, hairline),
                         ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                        ("TOPPADDING", (0, 0), (-1, -1), 3),
-                        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-                        ("LEFTPADDING", (0, 0), (-1, -1), 3),
-                        ("RIGHTPADDING", (0, 0), (-1, -1), 3),
+                        ("TOPPADDING", (0, 0), (-1, -1), 5),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+                        ("LEFTPADDING", (0, 0), (-1, -1), 5),
+                        ("RIGHTPADDING", (0, 0), (-1, -1), 5),
                     ]
                 )
             )
+            story.append(Spacer(1, 2))
             story.append(table)
-            story.append(Spacer(1, 8))
+            story.append(Spacer(1, 9))
     story = story or [Paragraph("This run produced no content.", base)]
 
     def decorate(canvas, document) -> None:
         canvas.saveState()
-        canvas.setFont("Courier", 7)
+        canvas.setStrokeColor(hairline)
+        canvas.setLineWidth(0.5)
+        canvas.line(20 * mm, 16 * mm, A4[0] - 20 * mm, 16 * mm)
+        canvas.setFont("Helvetica", 7.2)
         canvas.setFillColor(muted)
-        canvas.drawString(
-            22 * mm, 12 * mm, pdf_safe(f"Auron · {plain(title)} · page {document.page}")
-        )
+        canvas.drawString(20 * mm, 11.5 * mm, pdf_safe(f"Auron  ·  {plain(title)}"))
+        canvas.drawRightString(A4[0] - 20 * mm, 11.5 * mm, f"page {document.page}")
         canvas.restoreState()
 
     buffer = io.BytesIO()
     document = SimpleDocTemplate(
         buffer,
         pagesize=A4,
-        leftMargin=22 * mm,
-        rightMargin=22 * mm,
-        topMargin=20 * mm,
+        leftMargin=20 * mm,
+        rightMargin=20 * mm,
+        topMargin=18 * mm,
         bottomMargin=20 * mm,
         title=plain(title),
         author="Auron",
