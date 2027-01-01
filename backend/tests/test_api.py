@@ -82,6 +82,9 @@ def settings_obj() -> Settings:
 
 @contextmanager
 def client_for(session: FakeSession, settings_obj: Settings) -> Iterator[TestClient]:
+    from app.api.routes import auth as auth_route
+
+    auth_route.login_limiter.reset()
     app = create_app(settings_obj, seed=False)
     app.dependency_overrides[get_session] = lambda: session
     app.dependency_overrides[get_settings] = lambda: settings_obj
@@ -205,3 +208,22 @@ def test_openapi_schema_is_published(settings_obj: Settings):
     paths = response.json()["paths"]
     assert "/api/health" in paths
     assert "/api/auth/login" in paths
+
+
+def test_login_is_rate_limited(settings_obj: Settings):
+    from app.api.routes import auth as auth_route
+
+    user = make_user()
+    with client_for(FakeSession(user), settings_obj) as client:
+        for _ in range(auth_route.login_limiter.limit):
+            resp = client.post(
+                "/api/auth/login", json={"email": user.email, "password": "wrong"}
+            )
+            assert resp.status_code == 401
+
+        blocked = client.post(
+            "/api/auth/login", json={"email": user.email, "password": "wrong"}
+        )
+
+    assert blocked.status_code == 429
+    assert blocked.json()["error_code"] == "rate_limited"

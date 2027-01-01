@@ -25,6 +25,7 @@ export function useRunMonitor(workflowId: string | null) {
   const [run, setRun] = useState<RunDetail | null>(null)
   const [events, setEvents] = useState<RunEvent[]>([])
   const [streaming, setStreaming] = useState(false)
+  const [streamNonce, setStreamNonce] = useState(0)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [deciding, setDeciding] = useState(false)
@@ -42,6 +43,7 @@ export function useRunMonitor(workflowId: string | null) {
     setRun(null)
     setEvents([])
     setStreaming(false)
+    setStreamNonce(0)
     setError(null)
   }, [workflowId])
 
@@ -91,26 +93,24 @@ export function useRunMonitor(workflowId: string | null) {
   const runId = run?.id
   const runIsActive = run !== null && isActiveStatus(run.status)
 
+  const loadEvents = useCallback(async (targetRunId: string) => {
+    try {
+      const history = await api.getRunEvents(targetRunId)
+      if (eventsRunId.current === targetRunId) {
+        setEvents(history.slice(-MAX_EVENTS).reverse())
+      }
+    } catch {
+      // The log is advisory; the run record above it is authoritative.
+    }
+  }, [])
+
   // Load the recorded event log for the selected run. Cheap and bounded, and it means a
   // reopened run shows what happened without waiting for a stream to replay.
   useEffect(() => {
     if (runId === undefined) return
     eventsRunId.current = runId
-    let cancelled = false
-    void api
-      .getRunEvents(runId)
-      .then((history) => {
-        if (!cancelled && eventsRunId.current === runId) {
-          setEvents(history.slice(-MAX_EVENTS).reverse())
-        }
-      })
-      .catch(() => {
-        // The log is advisory; the run record above it is authoritative.
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [runId])
+    void loadEvents(runId)
+  }, [runId, loadEvents])
 
   // Live tail while the run is in flight. The stream is a convenience: terminal events
   // and any reconnect both trigger a refetch of the run record, which is the truth.
@@ -127,14 +127,15 @@ export function useRunMonitor(workflowId: string | null) {
         })
         if (isTerminalEvent(event.type)) {
           setStreaming(false)
-          void loadRun(runId).catch((caught: unknown) => setError(describeError(caught)))
           void refresh(runId)
         }
       },
       onResync: () => {
-        // The server told us it fell behind: resubscribe from scratch by refetching, and
-        // the next mount replays everything from the database.
+        // The server told us it fell behind: reload the run record and event history
+        // from the database, then bump the nonce so EventSource reconnects cleanly.
         void loadRun(runId).catch((caught: unknown) => setError(describeError(caught)))
+        void loadEvents(runId)
+        setStreamNonce((n) => n + 1)
       },
       onClosed: () => setStreaming(false),
     })
@@ -143,14 +144,14 @@ export function useRunMonitor(workflowId: string | null) {
       unsubscribe()
       setStreaming(false)
     }
-  }, [runId, runIsActive, loadRun, refresh])
+  }, [runId, runIsActive, streamNonce, loadRun, loadEvents, refresh])
 
-  // Safety net: a slow poll while active, so a stream that never opened (wrong proxy,
+  // Safety net: repeat poll while active, so a stream that never opened (wrong proxy,
   // older browser) cannot leave the page frozen on "running" forever.
   useEffect(() => {
     if (runId === undefined || !runIsActive) return
 
-    pollTimer.current = window.setTimeout(() => {
+    pollTimer.current = window.setInterval(() => {
       // Refreshes the workflow as well as the run: the history list below is built from
       // the workflow's runs, and a row still reading "queued" next to a header reading
       // "planning" is the kind of small lie this project keeps trying not to tell.
@@ -158,7 +159,7 @@ export function useRunMonitor(workflowId: string | null) {
     }, 3000)
 
     return () => {
-      if (pollTimer.current !== null) window.clearTimeout(pollTimer.current)
+      if (pollTimer.current !== null) window.clearInterval(pollTimer.current)
     }
   }, [runId, runIsActive, refresh])
 
@@ -174,7 +175,6 @@ export function useRunMonitor(workflowId: string | null) {
           message,
         )
         selectedRunId.current = started.id
-        await loadRun(started.id)
         await refresh(started.id)
         return true
       } catch (caught) {
@@ -184,7 +184,7 @@ export function useRunMonitor(workflowId: string | null) {
         setBusy(false)
       }
     },
-    [workflowId, loadRun, refresh],
+    [workflowId, refresh],
   )
 
   const cancelRun = useCallback(async () => {
@@ -209,7 +209,6 @@ export function useRunMonitor(workflowId: string | null) {
         await api.decideApproval(run.id, decision, note ?? "", draftHash)
         // The run may already be finished (approve, reject) or about to resume (revise),
         // so read it again rather than assuming a status.
-        await loadRun(run.id)
         await refresh(run.id)
       } catch (caught) {
         setError(describeError(caught))
@@ -217,7 +216,7 @@ export function useRunMonitor(workflowId: string | null) {
         setDeciding(false)
       }
     },
-    [run, loadRun, refresh],
+    [run, refresh],
   )
 
   const openRun = useCallback(

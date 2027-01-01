@@ -52,3 +52,25 @@ def test_reset_clears_history():
     limiter.reset()
 
     limiter.check("user-1")
+
+
+def test_prune_removes_expired_keys_and_keeps_active_ones():
+    limiter = SlidingWindowLimiter(limit=2, window_s=60)
+    limiter.check("old", now=1000.0)
+    limiter.check("fresh", now=1050.0)
+
+    removed = limiter.prune(now=1061.0)
+
+    assert removed == 1
+    assert "old" not in limiter._hits
+    assert "fresh" in limiter._hits
+
+
+def test_auto_prunes_when_exceeding_threshold():
+    limiter = SlidingWindowLimiter(limit=2, window_s=60)
+    for i in range(limiter._PRUNE_THRESHOLD):
+        limiter.check(f"old-{i}", now=1000.0)
+
+    limiter.check("trigger", now=1061.0)
+
+    assert list(limiter._hits.keys()) == ["trigger"]

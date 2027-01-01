@@ -1,5 +1,3 @@
-![Uploading AURUN Logo.png…]()
-
 # Auron
 
 Multi-agent AI workflow platform. A user submits a research or analysis task in the
@@ -287,7 +285,7 @@ cd backend  && uv run alembic upgrade head --sql   # render migrations without a
 ```
 
 CI combines both backend suites into one branch-coverage report and enforces floors:
-**89% total, 90% for the workflow engine, 80% for the workflow service.**
+**89% total, 90% for the workflow engine, 85% for the workflow service.**
 
 ## Verified end-to-end
 

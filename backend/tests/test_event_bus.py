@@ -88,6 +88,15 @@ async def test_unsubscribe_keeps_other_subscribers():
     assert second.queue.get_nowait() == {"id": 7}
 
 
+async def test_unsubscribe_cleans_up_uuid_key():
+    bus = EventBus()
+    run_id = uuid.uuid4()
+    subscriber = bus.subscribe(run_id)
+    bus.unsubscribe(run_id, subscriber)
+
+    assert bus._subscribers == {}
+
+
 async def test_a_full_queue_marks_the_subscriber_lagged_instead_of_blocking():
     """Silent loss is the failure mode to avoid: the stream must learn it fell behind."""
     bus = EventBus()

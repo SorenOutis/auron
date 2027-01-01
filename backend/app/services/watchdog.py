@@ -68,6 +68,48 @@ async def last_activity(session: AsyncSession, run: WorkflowRun) -> datetime:
     return max(marks)
 
 
+async def _last_activities(
+    session: AsyncSession, runs: list[WorkflowRun]
+) -> dict[uuid.UUID, datetime]:
+    """Batch-fetch the newest activity mark across all candidate runs in two queries."""
+    run_ids = [run.id for run in runs]
+    event_rows = await session.execute(
+        select(AgentEvent.run_id, func.max(AgentEvent.created_at))
+        .where(AgentEvent.run_id.in_(run_ids))
+        .group_by(AgentEvent.run_id)
+    )
+    last_events: dict[uuid.UUID, datetime | None] = {
+        run_id: _aware(ts) for run_id, ts in event_rows.all()
+    }
+
+    step_rows = await session.execute(
+        select(
+            WorkflowStep.run_id,
+            func.max(func.coalesce(WorkflowStep.completed_at, WorkflowStep.started_at)),
+        )
+        .where(WorkflowStep.run_id.in_(run_ids))
+        .group_by(WorkflowStep.run_id)
+    )
+    last_steps: dict[uuid.UUID, datetime | None] = {
+        run_id: _aware(ts) for run_id, ts in step_rows.all()
+    }
+
+    result: dict[uuid.UUID, datetime] = {}
+    for run in runs:
+        marks = [
+            mark
+            for mark in (
+                _aware(run.started_at),
+                _aware(run.created_at),
+                last_events.get(run.id),
+                last_steps.get(run.id),
+            )
+            if mark is not None
+        ]
+        result[run.id] = max(marks)
+    return result
+
+
 async def fail_stale_runs(
     session: AsyncSession,
     *,
@@ -98,15 +140,21 @@ async def fail_stale_runs(
     if not candidates:
         return []
 
-    stale: list[tuple[WorkflowRun, datetime]] = []
-    for run in candidates:
-        quiet_since = await last_activity(session, run)
-        if quiet_since <= cutoff:
-            stale.append((run, quiet_since))
+    activity_by_run = await _last_activities(session, candidates)
+    stale: list[tuple[WorkflowRun, datetime]] = [
+        (run, activity_by_run[run.id])
+        for run in candidates
+        if activity_by_run[run.id] <= cutoff
+    ]
     if not stale:
         return []
 
+    wf_ids = {run.workflow_id for run, _ in stale}
+    wf_result = await session.execute(select(Workflow).where(Workflow.id.in_(wf_ids)))
+    workflows_by_id = {wf.id: wf for wf in wf_result.scalars().all()}
+
     touched: list[uuid.UUID] = []
+    staged: list[tuple[EventRecorder, AgentEvent]] = []
     for run, quiet_since in stale:
         # Reported as the time actually missed, not the threshold: "90 minutes" is the
         # useful sentence, and a fixed number would make every stalled run look alike.
@@ -116,18 +164,13 @@ async def fail_stale_runs(
         run.error_message = f"The run stopped reporting progress for {minutes} minutes."
         run.completed_at = moment
         run.checkpoint_json = None
-        workflow = await session.get(Workflow, run.workflow_id)
+        workflow = workflows_by_id.get(run.workflow_id)
         if workflow is not None:
             workflow.status = RunStatus.FAILED.value
-        touched.append(run.id)
-
-    await session.commit()
-
-    for run, quiet_since in stale:
-        minutes = max(1, round((moment - quiet_since).total_seconds() / 60))
-        # Recorded as an event too, so a reader opening the record sees why it stopped
-        # instead of a failed run with no explanation.
-        await EventRecorder(session, run.id).emit(
+        # Recorded in the same transaction as the status change so no reader can observe
+        # a failed run with no explanation in the event log.
+        recorder = EventRecorder(session, run.id)
+        event = await recorder.stage(
             EventType.RUN_FAILED,
             message=f"no progress for {minutes} minutes; the run was stopped",
             metadata={
@@ -135,6 +178,13 @@ async def fail_stale_runs(
                 "error_code": ErrorCode.INTERRUPTED.value,
             },
         )
+        staged.append((recorder, event))
+        touched.append(run.id)
+
+    await session.commit()
+
+    for recorder, event in staged:
+        recorder.publish(event)
 
     logger.warning("watchdog failed %d stalled run(s): %s", len(touched), touched)
     return touched
