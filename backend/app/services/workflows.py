@@ -726,8 +726,10 @@ async def start_run(
     raise AuronError(ErrorCode.INTERNAL, "run creation failed", status_code=500)
 
 
-def launch_run(run_id: uuid.UUID, settings: Settings) -> asyncio.Task[None]:
-    task = asyncio.create_task(execute_run(run_id, settings))
+def launch_run(
+    run_id: uuid.UUID, settings: Settings, *, mode: str = "auto"
+) -> asyncio.Task[None]:
+    task = asyncio.create_task(execute_run(run_id, settings, mode=mode))
     _active_tasks.add(task)
     task.add_done_callback(_active_tasks.discard)
     return task
@@ -794,7 +796,12 @@ async def _run_objective(
 
 
 async def _build_engine(
-    session: AsyncSession, run: WorkflowRun, workflow: Workflow, settings: Settings
+    session: AsyncSession,
+    run: WorkflowRun,
+    workflow: Workflow,
+    settings: Settings,
+    *,
+    mode: str = "auto",
 ) -> WorkflowEngine | None:
     """Assemble an engine, or record why the run cannot proceed.
 
@@ -836,6 +843,7 @@ async def _build_engine(
         search=search,
         settings=settings,
         search_unavailable_reason=str(search_error) if search_error else None,
+        mode=mode,
     )
 
 
@@ -849,7 +857,9 @@ async def _close_engine(engine: WorkflowEngine) -> None:
         )
 
 
-async def execute_run(run_id: uuid.UUID, settings: Settings) -> None:
+async def execute_run(
+    run_id: uuid.UUID, settings: Settings, *, mode: str = "auto"
+) -> None:
     """Run the graph in its own session, outside any request."""
     async with get_sessionmaker()() as session:
         run = await session.get(WorkflowRun, run_id)
@@ -860,7 +870,7 @@ async def execute_run(run_id: uuid.UUID, settings: Settings) -> None:
         if workflow is None:  # pragma: no cover - cascade deletes runs with workflows
             return
 
-        engine = await _build_engine(session, run, workflow, settings)
+        engine = await _build_engine(session, run, workflow, settings, mode=mode)
         if engine is not None:
             try:
                 await engine.execute()

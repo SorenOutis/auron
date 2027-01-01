@@ -270,6 +270,9 @@ class RunStartOut(BaseModel):
     created: bool
 
 
+RunMode = Literal["auto", "chat", "research", "deep"]
+
+
 class RunStartRequest(BaseModel):
     #: A revision trigger belongs to Phase 5, where a run is created from reviewer notes.
     trigger: str = Field(default="initial", pattern="^(initial|rerun|retry)$")
@@ -278,6 +281,10 @@ class RunStartRequest(BaseModel):
     #: workflow objective is the request. The engine composes the prior turn into the
     #: objective it hands to the agents, but this raw text is what the chat displays.
     message: str | None = Field(default=None, max_length=8000)
+    #: Explicit execution mode: auto lets the orchestrator decide whether web search is
+    #: needed; chat skips search entirely; research runs fast search+write+fact_check;
+    #: deep forces the full verified pipeline.
+    mode: RunMode = "auto"
 
     @field_validator("message")
     @classmethod
@@ -302,6 +309,7 @@ __all__ = [
     "RunDetailOut",
     "RunHistoryItem",
     "RunHistoryOut",
+    "RunMode",
     "RunStartOut",
     "RunStartRequest",
     "RunStatus",

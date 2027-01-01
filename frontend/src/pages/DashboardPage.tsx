@@ -10,7 +10,7 @@ import { SourcePreview, SourcePreviewSheet } from '../components/sources/SourceP
 import { describeError } from '../features/auth/auth-context'
 import { useRunMonitor } from '../features/runs/useRunMonitor'
 import { api } from '../lib/api'
-import type { ProviderConfig, RunDetail, Workflow, WorkflowSource } from '../lib/api'
+import type { ProviderConfig, RunDetail, RunMode, Workflow, WorkflowSource } from '../lib/api'
 import type { Artifact, ArtifactFormat } from '../lib/artifacts'
 import {
   deriveTitle,
@@ -46,10 +46,12 @@ export function DashboardPage({
   const startRun = monitor.startRun
   const [providers, setProviders] = useState<ProviderConfig[] | null>(null)
   const [prompt, setPrompt] = useState('')
+  const [mode, setMode] = useState<RunMode>('auto')
   const [sending, setSending] = useState(false)
   const [sendError, setSendError] = useState<string | null>(null)
   const [pendingPrompt, setPendingPrompt] = useState<string | null>(null)
   const [pendingStartId, setPendingStartId] = useState<string | null>(null)
+  const pendingStartMode = useRef<RunMode>('auto')
   const [preview, setPreview] = useState<PreviewTarget | null>(null)
   //: The inspector is a rail, not a popover: it stays open while the reader checks one
   //: source after another, and closing a source preview returns to it.
@@ -120,7 +122,7 @@ export function DashboardPage({
     if (workflow === null) return
     setPendingStartId(null)
     if (workflow.runs.length > 0) return
-    void startRun()
+    void startRun(undefined, pendingStartMode.current)
   }, [conversationId, pendingStartId, workflow, startRun])
 
   // Leaving a conversation ends whatever the composer was waiting on. Without this, a
@@ -270,7 +272,7 @@ export function DashboardPage({
         // A conversation is a workflow. A follow-up adds the next run to it, so the
         // earlier answer, sources and record stay in one thread instead of becoming a
         // second conversation in the sidebar.
-        const started = await monitor.startRun(message)
+        const started = await monitor.startRun(message, mode)
         setPendingPrompt(null)
         if (!started) setPrompt(message)
         return
@@ -279,6 +281,7 @@ export function DashboardPage({
         title: deriveTitle(message),
         objective: message,
       })
+      pendingStartMode.current = mode
       setPendingStartId(workflow.id)
       onStartConversation(workflow)
       await onConversationsChanged()
@@ -494,6 +497,8 @@ export function DashboardPage({
           if (sendError !== null) setSendError(null)
         }}
         onSubmit={() => void send()}
+        mode={mode}
+        onModeChange={setMode}
         disabled={sending}
         autoFocus={conversationId === null}
         note={
