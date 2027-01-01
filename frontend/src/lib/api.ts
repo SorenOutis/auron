@@ -495,11 +495,64 @@ export interface WorkflowList {
 
 export type RunMode = 'auto' | 'chat' | 'research' | 'deep'
 
+export type ProjectType =
+  | 'research'
+  | 'literature_review'
+  | 'thesis'
+  | 'capstone'
+  | 'essay'
+  | 'other'
+
+export type ProjectStage =
+  | 'exploring'
+  | 'planning'
+  | 'literature'
+  | 'drafting'
+  | 'analysis'
+  | 'defense'
+  | 'completed'
+
+export interface ResearchProject {
+  id: string
+  user_id: string
+  title: string
+  topic: string | null
+  field: string | null
+  academic_level: string | null
+  project_type: ProjectType
+  stage: ProjectStage
+  status: 'active' | 'archived'
+  description: string | null
+  research_questions: string[]
+  keywords: string[]
+  citation_style: string
+  created_at: string
+  updated_at: string
+}
+
+export interface ProjectCreateInput {
+  title: string
+  topic?: string | null
+  field?: string | null
+  academic_level?: string | null
+  project_type?: ProjectType
+  stage?: ProjectStage
+  description?: string | null
+  citation_style?: string
+}
+
+export interface ProjectOverview {
+  project: ResearchProject
+  workflow_count: number
+  recent_workflows: Workflow[]
+}
+
 export interface WorkflowCreateInput {
   title: string
   // Optional: left out, the title and any instructions become the objective.
   objective?: string
   instructions?: string | null
+  project_id?: string | null
 }
 
 export const api = {
@@ -572,7 +625,28 @@ export const api = {
 
   listProviderModels: (id: string) => request<string[]>(`/api/providers/${id}/models`),
 
-  listWorkflows: (limit = 50) => request<WorkflowList>(`/api/workflows?limit=${limit}`),
+  listProjects: (includeArchived = false) =>
+    request<ResearchProject[]>(`/api/projects?include_archived=${includeArchived ? 'true' : 'false'}`),
+
+  createProject: (input: ProjectCreateInput) =>
+    request<ResearchProject>('/api/projects', { method: 'POST', body: input }),
+
+  getProject: (id: string) => request<ResearchProject>(`/api/projects/${id}`),
+
+  updateProject: (id: string, input: Partial<ProjectCreateInput>) =>
+    request<ResearchProject>(`/api/projects/${id}`, { method: 'PATCH', body: input }),
+
+  archiveProject: (id: string) =>
+    request<ResearchProject>(`/api/projects/${id}/archive`, { method: 'POST' }),
+
+  deleteProject: (id: string) => request<void>(`/api/projects/${id}`, { method: 'DELETE' }),
+
+  getProjectOverview: (id: string) => request<ProjectOverview>(`/api/projects/${id}/overview`),
+
+  listWorkflows: (limit = 50, projectId?: string | null) => {
+    const qs = projectId ? `&project_id=${encodeURIComponent(projectId)}` : ''
+    return request<WorkflowList>(`/api/workflows?limit=${limit}${qs}`)
+  },
 
   createWorkflow: (input: WorkflowCreateInput) =>
     request<Workflow>('/api/workflows', { method: 'POST', body: input }),

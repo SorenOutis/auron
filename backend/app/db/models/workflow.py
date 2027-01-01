@@ -73,6 +73,9 @@ class Workflow(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
+    project_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("research_projects.id", ondelete="SET NULL"), nullable=True
+    )
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     objective: Mapped[str] = mapped_column(Text, nullable=False)
     instructions: Mapped[str | None] = mapped_column(Text)
@@ -105,6 +108,7 @@ class Workflow(Base):
     __table_args__ = (
         CheckConstraint(_in_clause("status", WORKFLOW_STATUSES), name="status_valid"),
         Index("ix_workflows_user_id_created_at", "user_id", "created_at"),
+        Index("ix_workflows_project_id", "project_id"),
     )
 
 

@@ -7,7 +7,7 @@ import type { CommandItem } from './CommandPalette'
 import { ThemeSwitch } from './ThemeSwitch'
 import { describeError, useAuth } from '../features/auth/auth-context'
 import { api } from '../lib/api'
-import type { Health, Workflow } from '../lib/api'
+import type { Health, ResearchProject, Workflow } from '../lib/api'
 import { useTheme } from '../lib/theme'
 import {
   groupConversations,
@@ -18,7 +18,7 @@ import {
   statusWord,
 } from '../lib/status'
 
-export type View = 'dashboard' | 'providers' | 'evals' | 'skills' | 'admin' | 'workflow'
+export type View = 'dashboard' | 'providers' | 'evals' | 'skills' | 'projects' | 'admin' | 'workflow'
 
 // The workflow view is reached from a conversation, so it is not a nav destination.
 const NAV: {
@@ -28,6 +28,7 @@ const NAV: {
   adminOnly?: boolean
   icon: () => ReactNode
 }[] = [
+  { view: 'projects', label: 'My Research', hint: 'Projects & stages', icon: SkillsIcon },
   {
     view: 'providers',
     label: 'Providers',
@@ -346,6 +347,9 @@ function SidebarBody({
   onOpenConversation,
   onDeleteConversation,
   onNewChat,
+  projects,
+  activeProjectId,
+  onSelectProject,
   health,
   healthError,
   onRefreshHealth,
@@ -360,6 +364,9 @@ function SidebarBody({
   onOpenConversation: (id: string) => void
   onDeleteConversation: (id: string) => Promise<void>
   onNewChat: () => void
+  projects?: ResearchProject[]
+  activeProjectId?: string | null
+  onSelectProject?: (projectId: string | null) => void
   health: Health | null
   healthError: string | null
   onRefreshHealth: () => void
@@ -449,6 +456,27 @@ function SidebarBody({
             ⌘K
           </button>
         </div>
+
+        {projects !== undefined && projects.length > 0 && onSelectProject !== undefined && (
+          <div className="mt-2">
+            <label htmlFor="project-switcher" className="sr-only">
+              Filter by research project
+            </label>
+            <select
+              id="project-switcher"
+              value={activeProjectId ?? ''}
+              onChange={(event) => onSelectProject(event.target.value || null)}
+              className="h-8 w-full rounded-lg border border-hairline bg-field px-2.5 text-[12px] text-bone outline-none transition-colors hover:border-hairline-strong focus:border-ember/45"
+            >
+              <option value="">All projects</option>
+              {projects.map((project) => (
+                <option key={project.id} value={project.id}>
+                  {project.title}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         <div className="relative mt-2">
           <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-600">
@@ -596,6 +624,9 @@ export function AppShell({
   onOpenConversation,
   onDeleteConversation,
   onNewChat,
+  projects,
+  activeProjectId,
+  onSelectProject,
   sidebarOpen: controlledSidebarOpen,
   onSidebarOpenChange,
   children,
@@ -607,6 +638,9 @@ export function AppShell({
   onOpenConversation: (id: string) => void
   onDeleteConversation: (id: string) => Promise<void>
   onNewChat: () => void
+  projects?: ResearchProject[]
+  activeProjectId?: string | null
+  onSelectProject?: (projectId: string | null) => void
   sidebarOpen?: boolean
   onSidebarOpenChange?: (open: boolean) => void
   children: ReactNode
@@ -689,6 +723,13 @@ export function AppShell({
   const commands = useMemo<CommandItem[]>(() => {
     const items: CommandItem[] = [
       { id: 'action:new', label: 'New chat', group: 'Actions', hint: 'Start task', action: onNewChat },
+      {
+        id: 'nav:projects',
+        label: 'Open My Research',
+        group: 'Navigate',
+        hint: 'Projects & stages',
+        action: () => onNavigate('projects'),
+      },
       ...(isAdmin
         ? [
             {
@@ -777,15 +818,17 @@ export function AppShell({
   const pageLabel =
     current === 'providers'
       ? 'Model providers'
-      : current === 'skills'
-        ? 'Skills'
-        : current === 'evals'
-          ? 'Evaluations'
-          : current === 'admin'
-            ? 'Admin console'
-            : current === 'workflow'
-              ? 'Full record'
-              : null
+      : current === 'projects'
+        ? 'My Research'
+        : current === 'skills'
+          ? 'Skills'
+          : current === 'evals'
+            ? 'Evaluations'
+            : current === 'admin'
+              ? 'Admin console'
+              : current === 'workflow'
+                ? 'Full record'
+                : null
 
   return (
     <div className="h-full bg-canvas">
@@ -829,6 +872,9 @@ export function AppShell({
               setMobileOpen(false)
               onNewChat()
             }}
+            projects={projects}
+            activeProjectId={activeProjectId}
+            onSelectProject={onSelectProject}
             health={health}
             healthError={healthError}
             onRefreshHealth={() => void refreshHealth()}
