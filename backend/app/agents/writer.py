@@ -51,6 +51,24 @@ Rules:
 """).strip()
 
 
+CHAT_WRITER_SYSTEM = (IDENTITY_BLOCK + """
+You are responding in direct chat mode in Auron (no web search was performed).
+
+Reply with a single JSON object with exactly these keys:
+{
+  "title": "a short title",
+  "markdown": "your helpful, concise answer as GitHub-flavoured markdown",
+  "warnings": [],
+  "status": "completed"
+}
+
+Rules:
+- Answer directly and clearly from your general knowledge and the provided conversation.
+- Do not fabricate [S1] citation markers or URLs, and do not mention missing sources.
+- Do not mention internal workflow steps or agents.
+""").strip()
+
+
 def _analysis_block(analysis: AnalysisOutput | None) -> str:
     """The Analyst's interpretation, framed as guidance rather than as new facts."""
     if analysis is None:
@@ -95,30 +113,42 @@ async def write_draft(
     max_tokens: int,
     revision_notes: list[str] | None = None,
     analysis_output: AnalysisOutput | None = None,
+    direct_chat: bool = False,
     temperature: float = 0.3,
 ) -> AgentResult:
-    findings = "\n".join(
-        f"- {finding.claim} [{', '.join(finding.source_ids) or 'no source'}] "
-        f"(confidence: {finding.confidence})"
-        for finding in research_output.findings
-    )
+    if direct_chat:
+        content = objective.strip()
+        if instructions:
+            content += f"\n\nAdditional instructions:\n{instructions.strip()}"
+        if revision_notes:
+            content += _revision_block(revision_notes)
+        messages: list[Message] = [
+            {"role": "system", "content": CHAT_WRITER_SYSTEM},
+            {"role": "user", "content": content},
+        ]
+    else:
+        findings = "\n".join(
+            f"- {finding.claim} [{', '.join(finding.source_ids) or 'no source'}] "
+            f"(confidence: {finding.confidence})"
+            for finding in research_output.findings
+        )
 
-    content = (
-        f"Task objective:\n{objective.strip()}\n\n"
-        f"Research summary:\n{research_output.summary.strip()}\n\n"
-        f"Findings:\n{findings or '- (none)'}\n\n"
-        f"{wrap_sources(sources)}\n\n"
-        f"Requested format: {plan.output_format}"
-        + _analysis_block(analysis_output)
-        + (f"\n\nAdditional instructions:\n{instructions.strip()}" if instructions else "")
-        + _revision_block(revision_notes or [])
-        + "\n\nWrite the deliverable now."
-    )
+        content = (
+            f"Task objective:\n{objective.strip()}\n\n"
+            f"Research summary:\n{research_output.summary.strip()}\n\n"
+            f"Findings:\n{findings or '- (none)'}\n\n"
+            f"{wrap_sources(sources)}\n\n"
+            f"Requested format: {plan.output_format}"
+            + _analysis_block(analysis_output)
+            + (f"\n\nAdditional instructions:\n{instructions.strip()}" if instructions else "")
+            + _revision_block(revision_notes or [])
+            + "\n\nWrite the deliverable now."
+        )
 
-    messages: list[Message] = [
-        {"role": "system", "content": WRITER_SYSTEM},
-        {"role": "user", "content": content},
-    ]
+        messages = [
+            {"role": "system", "content": WRITER_SYSTEM},
+            {"role": "user", "content": content},
+        ]
 
     result = await complete_structured(
         resolver, messages, WriterOutput, max_tokens=max_tokens, temperature=temperature

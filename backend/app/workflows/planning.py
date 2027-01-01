@@ -30,7 +30,9 @@ def planned_nodes(plan: Plan) -> list[str]:
     plan, so a branch this build cannot run is neither planned nor counted — a monitor
     that shows "2 of 5" forever on a three-node run is worse than showing nothing.
     """
-    nodes = ["orchestrator", "research"]
+    nodes = ["orchestrator"]
+    if plan.include_research:
+        nodes.append("research")
     if plan.include_analysis:
         nodes.append("analysis")
     nodes.append("writer")
@@ -39,6 +41,49 @@ def planned_nodes(plan: Plan) -> list[str]:
     if plan.include_review:
         nodes.append("review")
     return nodes
+
+
+def apply_run_mode(plan: Plan, mode: str, *, revision_limit: int) -> Plan:
+    """Apply an explicit user-selected mode over the planner's proposal."""
+    if mode == "chat":
+        return plan.model_copy(
+            update={
+                "include_research": False,
+                "include_analysis": False,
+                "include_fact_check": False,
+                "include_review": False,
+                "require_approval": False,
+                "max_revision_rounds": 0,
+            }
+        )
+    if mode == "research":
+        return plan.model_copy(
+            update={
+                "include_research": True,
+                "include_analysis": False,
+                "include_fact_check": True,
+                "include_review": False,
+            }
+        )
+    if mode == "deep":
+        return plan.model_copy(
+            update={
+                "include_research": True,
+                "include_analysis": True,
+                "include_fact_check": True,
+                "include_review": True,
+                "max_revision_rounds": revision_limit,
+            }
+        )
+    # In auto mode, skipping research also skips nodes that depend on retrieved sources.
+    if not plan.include_research:
+        return plan.model_copy(
+            update={
+                "include_analysis": False,
+                "include_fact_check": False,
+            }
+        )
+    return plan
 
 
 def mask_plan(plan: Plan) -> tuple[Plan, list[str]]:

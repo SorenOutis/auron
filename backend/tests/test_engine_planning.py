@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from app.core.settings import Settings
-from app.schemas.agent import Plan
+from app.schemas.agent import Plan, chat_plan
 from app.workflows.engine import Budgets, WorkflowEngine, planned_nodes
+from app.workflows.planning import apply_run_mode
 
 
 def test_planned_nodes_follows_only_the_branches_the_plan_enabled():
@@ -51,3 +52,39 @@ def test_budget_dict_carries_every_limit_the_engine_reads():
 def test_restore_empty_checkpoint_returns_empty_state():
     engine = WorkflowEngine.__new__(WorkflowEngine)
     assert engine._restore({"state": {}}) == {}
+
+
+def test_planned_nodes_skips_research_when_disabled():
+    assert planned_nodes(chat_plan("hello")) == ["orchestrator", "writer"]
+
+
+def test_apply_run_mode_enforces_each_mode():
+    base = Plan(include_research=True, include_analysis=True, include_review=True)
+
+    chat = apply_run_mode(base, "chat", revision_limit=2)
+    assert chat.include_research is False
+    assert chat.include_analysis is False
+    assert chat.include_fact_check is False
+    assert chat.include_review is False
+    assert chat.max_revision_rounds == 0
+
+    research = apply_run_mode(base, "research", revision_limit=2)
+    assert research.include_research is True
+    assert research.include_analysis is False
+    assert research.include_fact_check is True
+    assert research.include_review is False
+
+    deep = apply_run_mode(Plan(), "deep", revision_limit=3)
+    assert deep.include_research is True
+    assert deep.include_analysis is True
+    assert deep.include_fact_check is True
+    assert deep.include_review is True
+    assert deep.max_revision_rounds == 3
+
+    auto_no_search = apply_run_mode(
+        Plan(include_research=False, include_analysis=True, include_fact_check=True),
+        "auto",
+        revision_limit=2,
+    )
+    assert auto_no_search.include_analysis is False
+    assert auto_no_search.include_fact_check is False
