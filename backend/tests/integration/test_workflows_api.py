@@ -467,6 +467,9 @@ async def test_run_without_any_provider_refuses_to_start(stack: Stack):
         name="No Providers",
         email=f"empty-{uuid.uuid4().hex[:8]}@auron.local",
         password_hash=hash_password("unused"),
+        role="admin",
+        status="active",
+        email_verified_at=datetime.now(UTC),
     )
     async with stack.maker() as session:
         session.add(other)

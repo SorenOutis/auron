@@ -506,6 +506,10 @@ async def _enabled_providers(session: AsyncSession, user_id: uuid.UUID) -> list[
         return own
 
     # Students do not configure API keys; fall back to platform-managed admin providers.
+    owner = await session.get(User, user_id)
+    if owner is None or getattr(owner, "role", "student") != "student":
+        return []
+
     platform_result = await session.execute(
         select(ProviderConfig)
         .join(User, ProviderConfig.user_id == User.id)
