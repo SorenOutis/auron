@@ -104,7 +104,7 @@ export function ChatComposer({
               <div
                 role="radiogroup"
                 aria-label="Run mode"
-                className="inline-flex items-center gap-0.5 rounded-lg border border-hairline bg-surface-subtle p-0.5"
+                className="segmented"
               >
                 {MODES.map((option) => {
                   const selected = mode === option.value
@@ -116,10 +116,8 @@ export function ChatComposer({
                       aria-checked={selected}
                       title={option.title}
                       onClick={() => onModeChange(option.value)}
-                      className={`cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors duration-150 ${
-                        selected
-                          ? 'bg-surface text-bone shadow-sm ring-1 ring-inset ring-hairline'
-                          : 'text-ink-500 hover:text-bone'
+                      className={`segmented-item px-2 py-0.5 text-[11px] ${
+                        selected ? 'segmented-item-active' : ''
                       }`}
                     >
                       {option.label}

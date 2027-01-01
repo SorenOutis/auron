@@ -228,8 +228,10 @@ function ConversationRow({
         }}
         aria-current={active ? 'true' : undefined}
         title={workflow.objective || workflow.title}
-        className={`flex w-full items-start gap-2.5 rounded-[10px] py-2.5 pl-2.5 pr-8 text-left transition-colors duration-150 ${
-          active ? 'bg-surface-active' : 'hover:bg-surface-hover'
+        className={`flex w-full items-start gap-2.5 rounded-[10px] py-2.5 pl-2.5 pr-8 text-left transition-[background-color,box-shadow,color] duration-150 ${
+          active
+            ? 'bg-surface-active shadow-[0_1px_2px_rgba(0,0,0,0.04)] ring-1 ring-inset ring-hairline'
+            : 'hover:bg-surface-hover'
         }`}
       >
         <span
@@ -699,6 +701,9 @@ export function AppShell({
 
   return (
     <div className="h-full bg-canvas">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
       <div className="flex h-full min-h-0 overflow-hidden bg-canvas">
         {mobileOpen && (
           <button
@@ -773,7 +778,7 @@ export function AppShell({
           </div>
 
           {current === 'dashboard' ? (
-            <div className="relative flex min-h-0 flex-1 flex-col">
+            <div id="main-content" tabIndex={-1} className="relative flex min-h-0 flex-1 flex-col outline-none">
               {!sidebarOpen && (
                 <button
                   type="button"
@@ -815,7 +820,7 @@ export function AppShell({
                   <kbd className="kbd">⌘K</kbd>
                 </button>
               </header>
-              <main className="chat-scroll min-h-0 flex-1 overflow-y-auto">
+              <main id="main-content" tabIndex={-1} className="chat-scroll min-h-0 flex-1 overflow-y-auto outline-none">
                 <div className="mx-auto w-full max-w-4xl px-5 py-8 sm:px-8 sm:py-10">
                   {children}
                 </div>

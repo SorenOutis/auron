@@ -91,17 +91,22 @@ export function Welcome({
 
   return (
     <div className="py-8 sm:py-12">
-      <div className="flex flex-col items-start gap-3.5">
+      <div className="flex flex-col items-start gap-3">
         <AuronMark size="md" />
-        <h1 className="text-[26px] font-semibold leading-tight tracking-[-0.03em] text-bone sm:text-[30px]">
-          What should we work through?
-        </h1>
+        <div>
+          <h1 className="text-[28px] font-semibold leading-tight tracking-[-0.03em] text-bone sm:text-[32px]">
+            What should we work through?
+          </h1>
+          <p className="mt-1.5 text-[14px] text-ink-500">
+            Ask anything, or pick a structured research task below.
+          </p>
+        </div>
 
         {provider !== undefined && !providerFailed && (
           <button
             type="button"
             onClick={onManageProviders}
-            className="inline-flex max-w-full cursor-pointer items-center gap-2 rounded-lg border border-hairline bg-surface-subtle px-2.5 py-1 text-[11.5px] text-ink-500 transition-colors hover:border-hairline-strong hover:text-bone"
+            className="mt-1 inline-flex max-w-full cursor-pointer items-center gap-2 rounded-full border border-hairline bg-surface px-3 py-1 text-[11.5px] text-ink-500 shadow-card transition-[border-color,color] duration-150 hover:border-hairline-strong hover:text-bone"
           >
             <span className="glyph glyph-ok" aria-hidden="true" />
             <span className="font-medium text-ink-200">{provider.display_name}</span>
@@ -138,23 +143,28 @@ export function Welcome({
         )}
       </div>
 
-      <div className="mt-7 grid gap-2 sm:grid-cols-2">
+      <div className="mt-7 grid min-w-0 gap-2.5 sm:grid-cols-2">
         {SUGGESTIONS.map((suggestion) => (
           <button
             key={suggestion.title}
             type="button"
             onClick={() => onPick(suggestion.prompt)}
-            className="group flex cursor-pointer items-center gap-3 rounded-card border border-hairline bg-surface px-3.5 py-3 text-left shadow-card transition-all duration-150 hover:border-hairline-strong hover:bg-surface-hover"
+            className="group flex w-full min-w-0 cursor-pointer items-start gap-3 overflow-hidden rounded-card border border-hairline bg-surface px-4 py-3.5 text-left shadow-card transition-[border-color,background-color,transform,box-shadow] duration-150 hover:-translate-y-px hover:border-hairline-strong hover:bg-surface-hover"
           >
-            <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-badge text-ember-soft transition-colors group-hover:bg-ember-tint">
+            <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-badge text-ember-soft transition-colors group-hover:bg-ember-tint">
               <SuggestionIcon kind={suggestion.kind} />
             </span>
-            <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink-200 group-hover:text-bone">
-              {suggestion.title}
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[13px] font-medium text-ink-200 group-hover:text-bone">
+                {suggestion.title}
+              </span>
+              <span className="mt-0.5 block truncate text-[11.5px] text-ink-500">
+                {suggestion.prompt}
+              </span>
             </span>
             <span
               aria-hidden="true"
-              className="text-[12px] text-ink-600 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-bone"
+              className="mt-1 text-[12px] text-ink-600 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-bone"
             >
               →
             </span>

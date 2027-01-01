@@ -531,6 +531,32 @@ describe('DashboardPage', () => {
     await waitFor(() => expect(mockedApi.startRun).toHaveBeenCalledTimes(1))
   })
 
+  it('shows a floating Latest button when scrolled up and jumps back to the bottom', async () => {
+    mockedApi.me.mockResolvedValue(USER)
+    mockedApi.listWorkflows.mockResolvedValue({ items: [WORKFLOW], next_cursor: null })
+    mockedApi.getWorkflow.mockResolvedValue({ ...WORKFLOW, runs: [RUN_SUMMARY] })
+    mockedApi.getRun.mockResolvedValue(RUN)
+    mockedApi.listProviders.mockResolvedValue([PROVIDER])
+
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: /^Computer networking/ }))
+    const answerHeading = await screen.findByRole('heading', { level: 1, name: 'Answer' })
+
+    const scroller = answerHeading.closest('.chat-scroll') as HTMLDivElement
+    expect(scroller).toBeTruthy()
+    Object.defineProperty(scroller, 'scrollHeight', { value: 1200, configurable: true })
+    Object.defineProperty(scroller, 'clientHeight', { value: 400, configurable: true })
+    Object.defineProperty(scroller, 'scrollTop', { value: 100, writable: true, configurable: true })
+    fireEvent.scroll(scroller)
+
+    const jump = await screen.findByRole('button', { name: 'Scroll to latest message' })
+    fireEvent.click(jump)
+    expect(scroller.scrollTop).toBe(1200)
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Scroll to latest message' })).toBeNull(),
+    )
+  })
+
   it('asks for a human decision inside the conversation', async () => {
     mockedApi.me.mockResolvedValue(USER)
     mockedApi.listWorkflows.mockResolvedValue({
