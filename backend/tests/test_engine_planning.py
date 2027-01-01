@@ -88,3 +88,40 @@ def test_apply_run_mode_enforces_each_mode():
     )
     assert auto_no_search.include_analysis is False
     assert auto_no_search.include_fact_check is False
+
+
+def test_next_after_orchestrator_routes_chat_straight_to_writer():
+    engine = WorkflowEngine.__new__(WorkflowEngine)
+    engine.plan = None
+    assert engine._next_after_orchestrator({"plan": chat_plan("hi")}) == "writer"
+    assert engine._next_after_orchestrator({"plan": Plan()}) == "research"
+
+
+async def test_writer_direct_chat_skips_research_and_returns_markdown():
+    import json
+
+    from app.agents import writer
+    from app.providers.fake import FakeProvider
+    from app.providers.resolver import ProviderResolver
+    from app.schemas.agent import ResearchOutput
+
+    payload = json.dumps(
+        {
+            "title": "Hello",
+            "markdown": "Hi there! How can I help?",
+            "warnings": [],
+            "status": "completed",
+        }
+    )
+    resolver = ProviderResolver(primary=FakeProvider(responses=[payload]), max_retries=0)
+    result = await writer.write_draft(
+        resolver,
+        objective="hi",
+        instructions="Be concise.",
+        plan=chat_plan("hi"),
+        research_output=ResearchOutput(summary="", findings=[]),
+        sources=[],
+        max_tokens=512,
+        direct_chat=True,
+    )
+    assert result.output.markdown == "Hi there! How can I help?"
