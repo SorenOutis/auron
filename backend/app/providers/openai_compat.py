@@ -9,10 +9,11 @@ path in the agent layer still validates the reply.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 
 import httpx
 from pydantic import BaseModel
@@ -29,6 +30,11 @@ from app.providers.base import (
     classify_exception,
     classify_http_error,
     utcnow,
+)
+from app.providers.rate_limit import (
+    RateLimitPacer,
+    default_pacer,
+    estimate_messages_tokens,
 )
 
 logger = logging.getLogger(__name__)
@@ -52,6 +58,8 @@ class OpenAICompatibleProvider:
         organization: str | None = None,
         default_timeout_s: float = 60.0,
         http_client: httpx.AsyncClient | None = None,
+        pacer: RateLimitPacer | None = None,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self.config_id = config_id
         self.base_url = base_url.rstrip("/")
@@ -61,6 +69,8 @@ class OpenAICompatibleProvider:
         self.default_timeout_s = default_timeout_s
         self._http = http_client
         self._owns_client = http_client is None
+        self._pacer = pacer if pacer is not None else default_pacer
+        self._sleep = sleep
         self.structured_output_verified = False
         #: Set once the endpoint has refused ``response_format``; asking again on every call
         #: would spend a round trip per step to learn the same thing.
@@ -144,6 +154,17 @@ class OpenAICompatibleProvider:
                 },
             }
 
+        bucket_key = (self.base_url, self.model_name)
+        pace_delay = self._pacer.delay_before_call(bucket_key, estimate_messages_tokens(messages))
+        if pace_delay > 0:
+            logger.info(
+                "pacing request to %s (%s) for %.2fs to avoid rate limit",
+                self.base_url,
+                self.model_name,
+                pace_delay,
+            )
+            await self._sleep(pace_delay)
+
         started = time.perf_counter()
         response = await self._post(payload, timeout_s)
         if asks_for_schema and self._rejected_structured_format(response):
@@ -156,9 +177,14 @@ class OpenAICompatibleProvider:
             response = await self._post(payload, timeout_s)
         latency_ms = int((time.perf_counter() - started) * 1000)
 
+        self._pacer.record_headers(bucket_key, response.headers)
+
         if response.status_code >= 400:
             raise classify_http_error(
-                response.status_code, response.text, provider_type=self.provider_type
+                response.status_code,
+                response.text,
+                provider_type=self.provider_type,
+                headers=response.headers,
             )
 
         try:
