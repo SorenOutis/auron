@@ -1,11 +1,11 @@
-"""Authentication routes (plan 11). No registration endpoint exists by design."""
+"""Authentication routes: login, logout, student registration, verification, and reset."""
 
 from __future__ import annotations
 
 from fastapi import APIRouter, Request, Response, status
 
 from app.api.deps import AppSettings, CurrentUser, DbSession
-from app.core.errors import UnauthenticatedError
+from app.core.errors import ForbiddenError, UnauthenticatedError
 from app.core.ratelimit import SlidingWindowLimiter
 from app.core.security import (
     SESSION_COOKIE,
@@ -15,14 +15,104 @@ from app.core.security import (
     set_session_cookie,
     verify_password,
 )
-from app.db.models import User
-from app.schemas.auth import LoginRequest, UserOut
+from app.schemas.auth import (
+    EmailOnlyRequest,
+    LoginRequest,
+    MessageResponse,
+    PasswordResetRequest,
+    RegisterRequest,
+    UserOut,
+    VerifyEmailRequest,
+)
+from app.services import auth as auth_service
 from app.services.users import get_user_by_email, get_user_by_id
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
-#: In-memory and per-process, like the provider-test and workflow-start limiters.
+#: In-memory and per-process limiters.
 login_limiter = SlidingWindowLimiter(limit=10, window_s=60.0)
+register_limiter = SlidingWindowLimiter(limit=5, window_s=60.0)
+recovery_limiter = SlidingWindowLimiter(limit=5, window_s=60.0)
+
+
+@router.post("/register", response_model=UserOut, status_code=status.HTTP_201_CREATED)
+async def register(
+    payload: RegisterRequest,
+    request: Request,
+    response: Response,
+    session: DbSession,
+    settings: AppSettings,
+) -> UserOut:
+    client_key = request.client.host if request.client else "unknown"
+    register_limiter.check(client_key)
+
+    user, _ = await auth_service.register_student(
+        session,
+        name=payload.name,
+        email=payload.email,
+        password=payload.password,
+        settings=settings,
+    )
+    set_session_cookie(
+        response,
+        create_access_token(user.id, settings, token_version=user.token_version or 0),
+        settings,
+    )
+    return UserOut.from_user(user)
+
+
+@router.post("/verify-email", response_model=UserOut)
+async def verify_email(
+    payload: VerifyEmailRequest,
+    session: DbSession,
+) -> UserOut:
+    user = await auth_service.verify_email_token(session, payload.token)
+    return UserOut.from_user(user)
+
+
+@router.post("/resend-verification", response_model=MessageResponse)
+async def resend_verification(
+    payload: EmailOnlyRequest,
+    request: Request,
+    session: DbSession,
+    settings: AppSettings,
+) -> MessageResponse:
+    client_key = request.client.host if request.client else "unknown"
+    recovery_limiter.check(client_key)
+    await auth_service.resend_verification(
+        session, email=payload.email, settings=settings
+    )
+    return MessageResponse(
+        message="If an unverified account exists for that email, a verification link has been sent."
+    )
+
+
+@router.post("/password/forgot", response_model=MessageResponse)
+async def forgot_password(
+    payload: EmailOnlyRequest,
+    request: Request,
+    session: DbSession,
+    settings: AppSettings,
+) -> MessageResponse:
+    client_key = request.client.host if request.client else "unknown"
+    recovery_limiter.check(client_key)
+    await auth_service.request_password_reset(
+        session, email=payload.email, settings=settings
+    )
+    return MessageResponse(
+        message="If an account exists for that email, a password reset link has been sent."
+    )
+
+
+@router.post("/password/reset", response_model=MessageResponse)
+async def reset_password(
+    payload: PasswordResetRequest,
+    session: DbSession,
+) -> MessageResponse:
+    await auth_service.reset_password(
+        session, raw_token=payload.token, new_password=payload.new_password
+    )
+    return MessageResponse(message="Password updated. Please sign in with your new password.")
 
 
 @router.post("/login", response_model=UserOut)
@@ -32,7 +122,7 @@ async def login(
     response: Response,
     session: DbSession,
     settings: AppSettings,
-) -> User:
+) -> UserOut:
     client_key = request.client.host if request.client else "unknown"
     login_limiter.check(client_key)
 
@@ -46,12 +136,15 @@ async def login(
     if user is None or not password_ok:
         raise UnauthenticatedError("Invalid email or password")
 
+    if getattr(user, "status", "active") == "suspended":
+        raise ForbiddenError("Your account has been suspended.")
+
     set_session_cookie(
         response,
         create_access_token(user.id, settings, token_version=user.token_version or 0),
         settings,
     )
-    return user
+    return UserOut.from_user(user)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -75,5 +168,5 @@ async def logout(
 
 
 @router.get("/me", response_model=UserOut)
-async def me(user: CurrentUser) -> User:
-    return user
+async def me(user: CurrentUser) -> UserOut:
+    return UserOut.from_user(user)

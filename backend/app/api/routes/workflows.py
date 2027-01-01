@@ -16,7 +16,7 @@ import uuid
 from fastapi import APIRouter, Header, Query, Response, status
 from sqlalchemy import select
 
-from app.api.deps import AppSettings, CurrentUser, DbSession
+from app.api.deps import AppSettings, CurrentUser, DbSession, VerifiedUser
 from app.core.errors import AuronError, ErrorCode
 from app.core.ratelimit import SlidingWindowLimiter
 from app.db.models import User, WorkflowRun
@@ -110,7 +110,7 @@ async def delete_workflow(
 )
 async def start_run(
     workflow_id: uuid.UUID,
-    user: CurrentUser,
+    user: VerifiedUser,
     session: DbSession,
     settings: AppSettings,
     response: Response,

@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Response, status
 
-from app.api.deps import AppSettings, CurrentUser, DbSession
+from app.api.deps import AdminUser, AppSettings, DbSession
 from app.core.errors import AuronError, ErrorCode
 from app.core.ratelimit import SlidingWindowLimiter
 from app.db.models import User
@@ -33,7 +33,7 @@ def _limit_provider_tests(user: User) -> None:
 
 @router.get("", response_model=list[ProviderConfigOut])
 async def list_providers(
-    user: CurrentUser, session: DbSession, settings: AppSettings
+    user: AdminUser, session: DbSession, settings: AppSettings
 ) -> list[ProviderConfigOut]:
     configs = await service.list_providers(session, user.id)
     return [service.serialize_provider(config, settings) for config in configs]
@@ -41,7 +41,7 @@ async def list_providers(
 
 @router.post("", response_model=ProviderConfigOut, status_code=status.HTTP_201_CREATED)
 async def create_provider(
-    payload: ProviderConfigCreate, user: CurrentUser, session: DbSession, settings: AppSettings
+    payload: ProviderConfigCreate, user: AdminUser, session: DbSession, settings: AppSettings
 ) -> ProviderConfigOut:
     config = await service.create_provider(session, user.id, payload, settings)
     return service.serialize_provider(config, settings)
@@ -49,7 +49,7 @@ async def create_provider(
 
 @router.get("/{provider_id}", response_model=ProviderConfigOut)
 async def get_provider(
-    provider_id: uuid.UUID, user: CurrentUser, session: DbSession, settings: AppSettings
+    provider_id: uuid.UUID, user: AdminUser, session: DbSession, settings: AppSettings
 ) -> ProviderConfigOut:
     config = await service.get_provider(session, user.id, provider_id)
     return service.serialize_provider(config, settings)
@@ -59,7 +59,7 @@ async def get_provider(
 async def update_provider(
     provider_id: uuid.UUID,
     payload: ProviderConfigUpdate,
-    user: CurrentUser,
+    user: AdminUser,
     session: DbSession,
     settings: AppSettings,
 ) -> ProviderConfigOut:
@@ -70,7 +70,7 @@ async def update_provider(
 
 @router.delete("/{provider_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_provider(
-    provider_id: uuid.UUID, user: CurrentUser, session: DbSession
+    provider_id: uuid.UUID, user: AdminUser, session: DbSession
 ) -> Response:
     config = await service.get_provider(session, user.id, provider_id)
     await service.delete_provider(session, config)
@@ -80,7 +80,7 @@ async def delete_provider(
 @router.post("/{provider_id}/test", response_model=ProviderTestResult)
 async def test_provider(
     provider_id: uuid.UUID,
-    user: CurrentUser,
+    user: AdminUser,
     session: DbSession,
     settings: AppSettings,
 ) -> ProviderTestResult:
@@ -97,7 +97,7 @@ async def test_provider(
 
 @router.get("/{provider_id}/models", response_model=list[str])
 async def list_models(
-    provider_id: uuid.UUID, user: CurrentUser, session: DbSession, settings: AppSettings
+    provider_id: uuid.UUID, user: AdminUser, session: DbSession, settings: AppSettings
 ) -> list[str]:
     config = await service.get_provider(session, user.id, provider_id)
     provider = service.build_provider(config, settings)

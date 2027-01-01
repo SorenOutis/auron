@@ -17,6 +17,7 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
@@ -264,6 +265,9 @@ async def stack_lifecycle(
             name="Workflow Owner",
             email=f"wf-{uuid.uuid4().hex[:8]}@auron.local",
             password_hash=hash_password("unused"),
+            role="admin",
+            status="active",
+            email_verified_at=datetime.now(UTC),
         )
         primary = ProviderConfig(
             user_id=user.id,

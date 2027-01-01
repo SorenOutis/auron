@@ -9,6 +9,8 @@ export interface AuthContextValue {
   user: User | null
   status: AuthStatus
   signIn: (email: string, password: string) => Promise<void>
+  register: (name: string, email: string, password: string) => Promise<void>
+  refreshUser: () => Promise<void>
   signOut: () => Promise<void>
 }
 

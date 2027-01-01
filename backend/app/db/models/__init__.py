@@ -3,7 +3,7 @@
 from app.db.models.eval_report import EvalReport
 from app.db.models.provider_config import ProviderConfig
 from app.db.models.skill import Skill
-from app.db.models.user import User
+from app.db.models.user import AuditEvent, AuthToken, StudentProfile, User
 from app.db.models.workflow import (
     AgentEvent,
     Workflow,
@@ -16,9 +16,12 @@ from app.db.models.workflow import (
 
 __all__ = [
     "AgentEvent",
+    "AuditEvent",
+    "AuthToken",
     "EvalReport",
     "ProviderConfig",
     "Skill",
+    "StudentProfile",
     "User",
     "Workflow",
     "WorkflowApproval",

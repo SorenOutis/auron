@@ -37,12 +37,36 @@ the browser will not store it.
 
 | Method | Path | Notes |
 |---|---|---|
-| `POST` | `/api/auth/login` | `{email, password}` → sets the cookie. 401 `unauthenticated` on failure. |
-| `POST` | `/api/auth/logout` | clears the cookie |
-| `GET` | `/api/auth/me` | current user, or 401 |
+| `POST` | `/api/auth/register` | `{name, email, password}` → creates a `student` account (ignores/forbids role smuggling), sets cookie, 201 |
+| `POST` | `/api/auth/verify-email` | `{token}` → marks email verified and activates account |
+| `POST` | `/api/auth/resend-verification` | `{email}` → generic 200 response; queues a new verification token if pending |
+| `POST` | `/api/auth/password/forgot` | `{email}` → generic 200 response; queues a password reset token |
+| `POST` | `/api/auth/password/reset` | `{token, new_password}` → updates password and revokes existing sessions |
+| `POST` | `/api/auth/login` | `{email, password}` → sets the cookie. 401 `unauthenticated` on failure, 403 if suspended. |
+| `POST` | `/api/auth/logout` | revokes session (`token_version`) and clears the cookie |
+| `GET` | `/api/auth/me` | current user (`id`, `name`, `email`, `role`, `status`, `email_verified`), or 401 |
 
-There is no registration endpoint. One account is seeded at startup from
-`AURON_ADMIN_EMAIL` / `AURON_ADMIN_PASSWORD_HASH`.
+Public registration creates `student` accounts only. One `admin` account is seeded at
+startup from `AURON_ADMIN_EMAIL` / `AURON_ADMIN_PASSWORD_HASH`.
+
+## Profile
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/api/profile` | student's optional academic preferences |
+| `PATCH` | `/api/profile` | update `academic_level`, `discipline`, `preferred_language`, `research_experience` |
+
+## Admin
+
+All `/api/admin/*` and `/api/providers*` routes require an account with `role = 'admin'`.
+Students receive `403 forbidden`.
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/api/admin/overview` | platform user, workflow, run, provider, and token counts |
+| `GET` | `/api/admin/users` | list/search accounts (`?q=&limit=`) |
+| `PATCH` | `/api/admin/users/{user_id}/status` | set `active` or `suspended` (records an audit event; revokes sessions on suspend) |
+| `GET` | `/api/admin/audit-events` | recent immutable security/admin audit events |
 
 ## Health
 
