@@ -75,7 +75,13 @@ def parse_xlsx_bytes(raw_bytes: bytes) -> tuple[list[str], list[dict[str, Any]],
         wb.close()
     if not raw_rows:
         raise ValidationError("Spreadsheet sheet is empty.")
-    headers = [str(h).strip() if h is not None else f"col_{i+1}" for i, h in enumerate(raw_rows[0])]
+    header_row = list(raw_rows[0])
+    while header_row and (header_row[-1] is None or str(header_row[-1]).strip() == ""):
+        header_row.pop()
+    headers = [
+        str(h).strip() if h is not None and str(h).strip() != "" else f"col_{i + 1}"
+        for i, h in enumerate(header_row)
+    ]
     data_rows = raw_rows[1:]
     if len(data_rows) > MAX_ROWS:
         data_rows = data_rows[:MAX_ROWS]

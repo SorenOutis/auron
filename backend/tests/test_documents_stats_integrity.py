@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+import io
+
 import pytest
+from docx import Document
+from openpyxl import Workbook
 
 from app.core.errors import ValidationError
 from app.services.defense_integrity import evaluate_defense_answer
 from app.services.documents import (
     chunk_pages,
+    extract_pages,
     sha256_hex,
     validate_and_classify_upload,
     wrap_untrusted_evidence,
 )
-from app.services.statistics import parse_csv_bytes, profile_columns, run_analysis
+from app.services.statistics import parse_csv_bytes, parse_xlsx_bytes, profile_columns, run_analysis
 
 
 def test_validate_and_classify_upload_magic_bytes_and_limits() -> None:
@@ -122,3 +127,33 @@ def test_evaluate_defense_answer_gives_constructive_feedback() -> None:
     )
     assert detailed["word_count"] >= 20
     assert any("evidence" in s.lower() for s in detailed["strengths"])
+
+
+def test_extract_pages_and_parse_xlsx_bytes() -> None:
+    txt_pages, txt_warn = extract_pages("uploaded_text", b"Hello academic world.")
+    assert txt_pages == [(1, "Hello academic world.")]
+    assert txt_warn is None
+
+    buf = io.BytesIO()
+    doc = Document()
+    doc.add_paragraph("First paragraph of manuscript.")
+    doc.save(buf)
+    docx_pages, docx_warn = extract_pages("uploaded_docx", buf.getvalue())
+    assert docx_warn is None
+    assert "First paragraph" in docx_pages[0][1]
+
+    bad_pdf, pdf_warn = extract_pages("uploaded_pdf", b"%PDF-broken")
+    assert bad_pdf == []
+    assert pdf_warn is not None
+
+    xbuf = io.BytesIO()
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["group", "score"])
+    ws.append(["A", 10])
+    ws.append(["B", 20])
+    wb.save(xbuf)
+    headers, rows, x_warn = parse_xlsx_bytes(xbuf.getvalue())
+    assert headers == ["group", "score"]
+    assert len(rows) == 2
+    assert x_warn == []
