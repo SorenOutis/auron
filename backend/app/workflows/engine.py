@@ -44,6 +44,7 @@ from app.db.models import (
     WorkflowStep,
 )
 from app.providers.base import ErrorClass, Message, ProviderError
+from app.providers.rate_limit import compute_retry_delay
 from app.providers.resolver import ProviderResolver
 from app.schemas.agent import (
     AnalysisOutput,
@@ -1230,6 +1231,7 @@ class WorkflowEngine:
             except ProviderError as exc:
                 if not exc.retryable or attempt == attempts:
                     raise
+                wait_s = compute_retry_delay(exc, attempt - 1, base_backoff=0.25)
                 step.attempt = attempt + 1
                 await self.session.commit()
                 await self.events.emit(
@@ -1240,17 +1242,19 @@ class WorkflowEngine:
                         "attempt": attempt + 1,
                         "of": attempts,
                         "error_class": exc.error_class.value,
+                        "retry_after_s": round(wait_s, 2),
                     },
                     step_id=step.id,
                 )
                 logger.info(
-                    "retrying step %s after %s (attempt %s/%s)",
+                    "retrying step %s after %s (attempt %s/%s, wait %.2fs)",
                     step.step_key,
                     exc.error_class.value,
                     attempt + 1,
                     attempts,
+                    wait_s,
                 )
-                await asyncio.sleep(0.25 * (2 ** (attempt - 1)))
+                await asyncio.sleep(wait_s)
         raise EngineError(ErrorCode.INTERNAL, "retry loop produced no result")
 
     async def _persist_sources(self, step: WorkflowStep, sources: list[SearchResult]) -> None:

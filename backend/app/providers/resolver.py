@@ -21,6 +21,7 @@ from app.providers.base import (
     ModelResponse,
     ProviderError,
 )
+from app.providers.rate_limit import compute_retry_delay
 
 
 @dataclass(frozen=True)
@@ -85,7 +86,9 @@ class ProviderResolver:
             except ProviderError as exc:
                 primary_error = exc
                 if exc.retryable and attempt < self.max_retries:
-                    await self.sleep(self.backoff_base * (2**attempt))
+                    await self.sleep(
+                        compute_retry_delay(exc, attempt, base_backoff=self.backoff_base)
+                    )
                     continue
                 break
 

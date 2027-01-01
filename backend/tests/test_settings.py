@@ -75,7 +75,7 @@ def test_budget_defaults_match_the_plan():
     assert settings.max_steps == 12
     assert settings.max_revision_rounds == 2
     assert settings.max_tokens_per_workflow == 200_000
-    assert settings.fallback_policy == "connection_only"
+    assert settings.fallback_policy == "retryable"
 
 
 def test_the_daily_spend_cap_reads_the_documented_variable(monkeypatch: pytest.MonkeyPatch):

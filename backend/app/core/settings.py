@@ -58,7 +58,7 @@ class Settings(BaseSettings):
     model_max_retries: int = Field(default=2, ge=0, le=5)
     model_timeout_s: float = Field(default=60.0, gt=0)
     model_max_tokens: int = Field(default=2048, gt=0)
-    fallback_policy: FallbackPolicy = "connection_only"
+    fallback_policy: FallbackPolicy = "retryable"
 
     # --- Workflow budgets (plan 5.7) ---
     max_steps: int = 12

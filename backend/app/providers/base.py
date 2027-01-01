@@ -15,7 +15,7 @@ import ast
 import json
 import re
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -25,6 +25,7 @@ import httpx
 from pydantic import BaseModel
 
 from app.core.redaction import redact_text
+from app.providers.rate_limit import parse_retry_delay
 
 ProviderType = Literal["openai", "ollama"]
 FallbackPolicy = Literal["disabled", "connection_only", "retryable"]
@@ -118,6 +119,7 @@ class ProviderError(Exception):
         detail: str | None = None,
         fallback_attempted: bool = False,
         fallback_reason: str | None = None,
+        retry_after_s: float | None = None,
     ) -> None:
         super().__init__(message)
         self.error_class = error_class
@@ -131,6 +133,7 @@ class ProviderError(Exception):
         # never tried while the engine had in fact already spent its quota.
         self.fallback_attempted = fallback_attempted
         self.fallback_reason = fallback_reason
+        self.retry_after_s = retry_after_s
 
     @property
     def retryable(self) -> bool:
@@ -181,6 +184,7 @@ def classify_http_error(
     body: str = "",
     *,
     provider_type: ProviderType | None = None,
+    headers: Mapping[str, str] | None = None,
 ) -> ProviderError:
     """Map an HTTP failure to an ErrorClass. Order matters: quota hints before 429."""
     lowered = (body or "").lower()
@@ -207,12 +211,16 @@ def classify_http_error(
         if error_class is ErrorClass.PROMPT_TOO_LONG
         else f"provider returned HTTP {status_code}"
     )
+    retry_after_s = (
+        parse_retry_delay(headers, body) if error_class is ErrorClass.RATE_LIMIT else None
+    )
     return ProviderError(
         error_class,
         message,
         status_code=status_code,
         provider_type=provider_type,
         detail=(body or "")[:500],
+        retry_after_s=retry_after_s,
     )
 
 
