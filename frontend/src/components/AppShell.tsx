@@ -588,6 +588,8 @@ export function AppShell({
   onOpenConversation,
   onDeleteConversation,
   onNewChat,
+  sidebarOpen: controlledSidebarOpen,
+  onSidebarOpenChange,
   children,
 }: {
   current: View
@@ -597,12 +599,26 @@ export function AppShell({
   onOpenConversation: (id: string) => void
   onDeleteConversation: (id: string) => Promise<void>
   onNewChat: () => void
+  sidebarOpen?: boolean
+  onSidebarOpenChange?: (open: boolean) => void
   children: ReactNode
 }) {
   const { signOut } = useAuth()
   const { setTheme } = useTheme()
   const [mobileOpen, setMobileOpen] = useState(false)
-  const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [internalSidebarOpen, setInternalSidebarOpen] = useState(true)
+  const sidebarOpen = controlledSidebarOpen ?? internalSidebarOpen
+  const setSidebarOpen = useCallback(
+    (value: boolean | ((prev: boolean) => boolean)) => {
+      const next = typeof value === 'function' ? value(sidebarOpen) : value
+      if (onSidebarOpenChange !== undefined) {
+        onSidebarOpenChange(next)
+      } else {
+        setInternalSidebarOpen(next)
+      }
+    },
+    [onSidebarOpenChange, sidebarOpen],
+  )
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [health, setHealth] = useState<Health | null>(null)
   const [healthError, setHealthError] = useState<string | null>(null)
@@ -645,7 +661,7 @@ export function AppShell({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
+  }, [setSidebarOpen])
 
   const commands = useMemo<CommandItem[]>(() => {
     const items: CommandItem[] = [
@@ -713,7 +729,16 @@ export function AppShell({
       })
     }
     return items
-  }, [conversations, onNewChat, onNavigate, onOpenConversation, setTheme, sidebarOpen, signOut])
+  }, [
+    conversations,
+    onNewChat,
+    onNavigate,
+    onOpenConversation,
+    setSidebarOpen,
+    setTheme,
+    sidebarOpen,
+    signOut,
+  ])
 
   const pageLabel =
     current === 'providers'
@@ -806,13 +831,13 @@ export function AppShell({
 
           {current === 'dashboard' ? (
             <div id="main-content" tabIndex={-1} className="relative flex min-h-0 flex-1 flex-col outline-none">
-              {!sidebarOpen && (
+              {!sidebarOpen && activeConversationId === null && (
                 <button
                   type="button"
                   onClick={() => setSidebarOpen(true)}
                   aria-label="Show sidebar"
                   title="Show sidebar ([)"
-                  className="absolute left-3 top-3 z-20 hidden size-8 cursor-pointer items-center justify-center rounded-lg border border-hairline bg-surface text-ink-400 shadow-card transition-colors hover:border-hairline-strong hover:bg-surface-hover hover:text-bone md:flex"
+                  className="absolute left-3 top-3 z-30 hidden size-8 cursor-pointer items-center justify-center rounded-lg border border-hairline bg-surface text-ink-400 shadow-card transition-colors hover:border-hairline-strong hover:bg-surface-hover hover:text-bone md:flex"
                 >
                   <SidebarIcon />
                 </button>

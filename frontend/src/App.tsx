@@ -20,6 +20,7 @@ function Workspace() {
   //: page are all linkable, and back/forward need nothing from this component.
   const route = useRoute()
   const [conversations, setConversations] = useState<Workflow[] | null>(null)
+  const [sidebarOpen, setSidebarOpen] = useState(true)
 
   const conversationId = route.view === 'dashboard' ? route.conversationId : null
   const openWorkflowId = route.view === 'workflow' ? route.workflowId : null
@@ -92,6 +93,8 @@ function Workspace() {
       onOpenConversation={(id) => navigate({ view: 'dashboard', conversationId: id })}
       onDeleteConversation={deleteConversation}
       onNewChat={() => navigate(HOME)}
+      sidebarOpen={sidebarOpen}
+      onSidebarOpenChange={setSidebarOpen}
     >
       {route.view === 'dashboard' && (
         <DashboardPage
@@ -101,6 +104,8 @@ function Workspace() {
           onOpenRecord={openRecord}
           onManageProviders={() => navigate({ view: 'providers' })}
           onConversationsChanged={refreshConversations}
+          sidebarOpen={sidebarOpen}
+          onShowSidebar={() => setSidebarOpen(true)}
         />
       )}
       {route.view === 'providers' && <ProviderSettingsPage />}
