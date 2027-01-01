@@ -310,8 +310,9 @@ def test_pdf_tables_fit_inside_the_page():
 
     body = pdf_text(render_pdf(blocks, title="t"))
 
-    # Every column's text is present in the extracted layer: nothing fell off the page.
-    assert body.count("x" * 60) == 7
+    # Every column's text is present in the extracted layer (wrapped across lines inside
+    # each column): nothing fell off the page.
+    assert body.replace("\n", "").count("x" * 60) == 7
 
 
 def test_pdf_encodes_characters_the_standard_fonts_cannot_draw():
