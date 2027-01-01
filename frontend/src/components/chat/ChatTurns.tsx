@@ -1,17 +1,31 @@
 import { AuronMark } from '../AuronMark'
 import { formatWhen } from '../../lib/status'
 
-export function UserTurn({ text, at }: { text: string; at?: string | null }) {
+export function UserTurn({
+  text,
+  at,
+  initial = 'A',
+}: {
+  text: string
+  at?: string | null
+  initial?: string
+}) {
   return (
-    <article className="turn-in flex justify-end" aria-label="Your message">
-      <div className="max-w-[86%] sm:max-w-[76%]">
-        <div className="rounded-panel border border-hairline bg-user-bubble px-4 py-2.5">
-          <p className="whitespace-pre-wrap text-[14.5px] leading-[1.55] text-bone">{text}</p>
+    <article className="turn-in flex justify-end gap-2.5" aria-label="Your message">
+      <div className="max-w-[82%] sm:max-w-[72%]">
+        <div className="rounded-[18px] rounded-tr-[5px] bg-user-bubble px-4 py-2">
+          <p className="whitespace-pre-wrap text-[14px] leading-[1.5] text-bone">{text}</p>
         </div>
         {at !== undefined && at !== null && (
-          <p className="mt-1.5 pr-1 text-right text-[10px] text-ink-600">{formatWhen(at)}</p>
+          <p className="mt-1 pr-1 text-right text-[10px] text-ink-600">{formatWhen(at)}</p>
         )}
       </div>
+      <span
+        aria-hidden="true"
+        className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-badge text-[11.5px] font-medium text-ink-300"
+      >
+        {initial}
+      </span>
     </article>
   )
 }
@@ -37,20 +51,24 @@ export function ThinkingTurn({ label = 'Starting' }: { label?: string }) {
   return (
     <article className="turn-in flex gap-3 sm:gap-3.5" aria-label="Auron is working">
       <AuronMark />
-      <div className="min-w-0 flex-1 overflow-hidden rounded-card border border-ember/25 bg-surface shadow-card">
-        <div className="flex flex-wrap items-center gap-2.5 px-3.5 py-2.5">
-          <span
+      <div className="min-w-0 flex-1 pt-1">
+        <div className="inline-flex items-center gap-2">
+          <svg
+            viewBox="0 0 16 16"
+            className="size-3.5 shrink-0 text-ember"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
             aria-hidden="true"
-            className="flex size-5 shrink-0 items-center justify-center rounded-md bg-ember-tint text-ember"
           >
-            <span className="size-1.5 rounded-full bg-ember marker-live" />
-          </span>
-          <span className="think-shimmer text-[12.5px] font-medium">{label}</span>
-          <span className="ml-auto">
-            <TypingDots label="Working" />
-          </span>
+            <path d="M8 2.2 9.45 6.55 13.8 8 9.45 9.45 8 13.8 6.55 9.45 2.2 8l4.35-1.45L8 2.2Z" />
+          </svg>
+          <span className="think-shimmer text-[13px] font-medium">{label}</span>
+          <TypingDots label="" />
         </div>
-        <div className="h-0.5 w-full overflow-hidden bg-badge">
+        <div className="mt-2 h-[2px] w-full max-w-[200px] overflow-hidden rounded-full bg-badge">
           <div className="bar-sweep h-full w-1/4 rounded-full bg-ember/75" />
         </div>
       </div>

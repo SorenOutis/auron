@@ -20,6 +20,7 @@ import time
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
@@ -197,6 +198,11 @@ IDENTITY_BLOCK = (
 )
 
 
+def current_date_line() -> str:
+    """UTC date string injected into agent prompts for temporal grounding."""
+    return f"Current date (UTC): {datetime.now(UTC).strftime('%B %d, %Y')}."
+
+
 def extract_citations(markdown: str) -> list[str]:
     """Every `[Sn]` marker, deduplicated, in first-appearance order."""
     seen: dict[str, None] = {}
@@ -348,7 +354,7 @@ def _switch_reason(switch: ProviderSwitch | None) -> str | None:
 _WRITE_WORDS = (
     "save", "saves", "saved", "saving",
     "publish", "publishes", "published", "publishing",
-    "send", "sends", "sending", "sent",
+    "send", "sends", "sending",
     "submit", "submits", "submitted", "submitting",
     "post", "posts", "posted", "posting",
     "email", "emails", "emailed", "emailing",

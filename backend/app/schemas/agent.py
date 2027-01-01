@@ -55,6 +55,13 @@ class Plan(BaseModel):
     objective_restated: str = Field(
         default="", description="The objective in one sentence, as understood"
     )
+    include_research: bool = Field(
+        default=True,
+        description=(
+            "Whether web search is needed to answer this task. False for greetings, "
+            "general conversation, coding help, brainstorming, or rewriting prior text."
+        ),
+    )
     include_analysis: bool = Field(
         default=False, description="Whether an analysis step between research and writing helps"
     )
@@ -82,6 +89,12 @@ class Plan(BaseModel):
     )
     output_format: OutputFormat = "markdown"
     max_revision_rounds: int = Field(default=2, ge=0, le=5)
+    search_queries: list[str] = Field(
+        default_factory=list,
+        description=(
+            "1 to 3 concise, keyword-rich web search queries when include_research is true."
+        ),
+    )
     notes: str = Field(default="", description="Why these choices were made")
 
     @field_serializer("allowed_actions")
@@ -96,12 +109,28 @@ class Plan(BaseModel):
 def default_plan(objective: str, *, revision_rounds: int) -> Plan:
     return Plan(
         objective_restated=objective.strip()[:400] or "Untitled task",
+        include_research=True,
         include_analysis=True,
         include_fact_check=True,
         include_review=True,
         output_format="markdown",
         max_revision_rounds=revision_rounds,
         notes="Default plan: the orchestrator's plan could not be validated.",
+    )
+
+
+def chat_plan(objective: str) -> Plan:
+    """Direct conversational plan: no web search, no analysis, no review loop."""
+    return Plan(
+        objective_restated=objective.strip()[:400] or "Conversation",
+        include_research=False,
+        include_analysis=False,
+        include_fact_check=False,
+        include_review=False,
+        require_approval=False,
+        output_format="markdown",
+        max_revision_rounds=0,
+        notes="Direct chat mode: answered from model knowledge without web search.",
     )
 
 

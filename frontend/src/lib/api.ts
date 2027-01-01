@@ -413,6 +413,8 @@ export interface WorkflowList {
   next_cursor: string | null
 }
 
+export type RunMode = 'auto' | 'chat' | 'research' | 'deep'
+
 export interface WorkflowCreateInput {
   title: string
   // Optional: left out, the title and any instructions become the objective.
@@ -458,11 +460,14 @@ export const api = {
 
   // The idempotency key is generated per click, so a double-click returns the first
   // run instead of spending the budget twice (plan 11.1).
-  startRun: (id: string, idempotencyKey: string, message?: string) =>
+  startRun: (id: string, idempotencyKey: string, message?: string, mode?: RunMode) =>
     request<{ run: WorkflowRunSummary; created: boolean }>(`/api/workflows/${id}/run`, {
       method: 'POST',
       headers: { 'Idempotency-Key': idempotencyKey },
-      body: message === undefined ? undefined : { message },
+      body:
+        message === undefined && mode === undefined
+          ? undefined
+          : { ...(message !== undefined ? { message } : {}), ...(mode !== undefined ? { mode } : {}) },
     }),
 
   getRun: (id: string) => request<RunDetail>(`/api/runs/${id}`),

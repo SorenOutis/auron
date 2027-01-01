@@ -291,7 +291,7 @@ export function WorkflowPage({
             {run?.awaiting_approval !== true && (
               <button
                 type="button"
-                onClick={() => void startRun()}
+                onClick={() => void startRun(run?.request_text ?? undefined)}
                 disabled={busy || active}
                 className="btn btn-primary"
               >
@@ -306,9 +306,13 @@ export function WorkflowPage({
             <span className={`glyph ${status.glyph}`} aria-hidden="true" />
             <span className={status.tone}>{status.label}</span>
           </span>
-          {run !== null && <span>run {run.run_number}</span>}
-          {run !== null && <span>{duration(run.started_at, run.completed_at)}</span>}
-          {run !== null && <span>{run.tokens_in + run.tokens_out} tokens</span>}
+          {run !== null && <span className="tabular-nums">run {run.run_number}</span>}
+          {run !== null && (
+            <span className="tabular-nums">{duration(run.started_at, run.completed_at)}</span>
+          )}
+          {run !== null && (
+            <span className="tabular-nums">{(run.tokens_in + run.tokens_out).toLocaleString()} tokens</span>
+          )}
           {run?.fallback_used === true && <span className="text-ochre">fallback used</span>}
           {active && (
             <span className="flex items-center gap-2">

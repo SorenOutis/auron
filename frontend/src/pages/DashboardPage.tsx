@@ -10,7 +10,7 @@ import { SourcePreview, SourcePreviewSheet } from '../components/sources/SourceP
 import { describeError } from '../features/auth/auth-context'
 import { useRunMonitor } from '../features/runs/useRunMonitor'
 import { api } from '../lib/api'
-import type { ProviderConfig, RunDetail, Workflow, WorkflowSource } from '../lib/api'
+import type { ProviderConfig, RunDetail, RunMode, Workflow, WorkflowSource } from '../lib/api'
 import type { Artifact, ArtifactFormat } from '../lib/artifacts'
 import {
   deriveTitle,
@@ -46,10 +46,12 @@ export function DashboardPage({
   const startRun = monitor.startRun
   const [providers, setProviders] = useState<ProviderConfig[] | null>(null)
   const [prompt, setPrompt] = useState('')
+  const [mode, setMode] = useState<RunMode>('auto')
   const [sending, setSending] = useState(false)
   const [sendError, setSendError] = useState<string | null>(null)
   const [pendingPrompt, setPendingPrompt] = useState<string | null>(null)
   const [pendingStartId, setPendingStartId] = useState<string | null>(null)
+  const pendingStartMode = useRef<RunMode>('auto')
   const [preview, setPreview] = useState<PreviewTarget | null>(null)
   //: The inspector is a rail, not a popover: it stays open while the reader checks one
   //: source after another, and closing a source preview returns to it.
@@ -66,6 +68,9 @@ export function DashboardPage({
   const activeRun = useRef<string | null>(null)
   const lastStatus = useRef<string | null>(null)
   const scrollArea = useRef<HTMLDivElement | null>(null)
+  const threadContent = useRef<HTMLDivElement | null>(null)
+  const pinnedToBottom = useRef(true)
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false)
 
   const workflowId = workflow?.id ?? null
   const earlierRunIds = (workflow?.runs ?? [])
@@ -120,7 +125,7 @@ export function DashboardPage({
     if (workflow === null) return
     setPendingStartId(null)
     if (workflow.runs.length > 0) return
-    void startRun()
+    void startRun(undefined, pendingStartMode.current)
   }, [conversationId, pendingStartId, workflow, startRun])
 
   // Leaving a conversation ends whatever the composer was waiting on. Without this, a
@@ -186,11 +191,39 @@ export function DashboardPage({
     onConversationsChanged()
   }, [monitor.run, onConversationsChanged])
 
+  const scrollToLatestInstant = useCallback(() => {
+    const area = scrollArea.current
+    if (area === null) return
+    area.scrollTop = area.scrollHeight
+  }, [])
+
   const scrollToBottom = useCallback(() => {
+    if (!pinnedToBottom.current) return
+    scrollToLatestInstant()
+  }, [scrollToLatestInstant])
+
+  const handleThreadScroll = useCallback(() => {
     const area = scrollArea.current
     if (area === null) return
     const distance = area.scrollHeight - area.scrollTop - area.clientHeight
-    if (distance < 280) {
+    const nearBottom = distance < 120
+    pinnedToBottom.current = nearBottom
+    setShowJumpToLatest(conversationId !== null && distance > 160)
+  }, [conversationId])
+
+  const jumpToLatest = useCallback(() => {
+    const area = scrollArea.current
+    if (area === null) return
+    pinnedToBottom.current = true
+    setShowJumpToLatest(false)
+    const prefersReduced =
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+    if (typeof area.scrollTo === 'function') {
+      area.scrollTo({
+        top: area.scrollHeight,
+        behavior: prefersReduced ? 'instant' : 'smooth',
+      })
+    } else {
       area.scrollTop = area.scrollHeight
     }
   }, [])
@@ -199,31 +232,67 @@ export function DashboardPage({
     const area = scrollArea.current
     if (area === null) return
     // The welcome screen starts at its beginning; a conversation opens at its end, where
-    // the answer is. Scrolling a tall welcome to the bottom hides the question.
+    // the latest message is.
     if (conversationId === null) {
+      pinnedToBottom.current = true
+      setShowJumpToLatest(false)
       area.scrollTop = 0
       return
     }
-    area.scrollTop = area.scrollHeight
-  }, [conversationId, monitor.workflow?.id, monitor.run?.id])
+    pinnedToBottom.current = true
+    setShowJumpToLatest(false)
+    scrollToLatestInstant()
+    const raf =
+      typeof requestAnimationFrame === 'function'
+        ? requestAnimationFrame(scrollToLatestInstant)
+        : 0
+    return () => {
+      if (raf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf)
+    }
+  }, [conversationId, monitor.workflow?.id, monitor.run?.id, scrollToLatestInstant])
 
-  // Sending is a deliberate jump, not the stream following along: the reader just wrote
-  // the next turn and should see it, even if they had scrolled back through the thread.
+  // Sending is a deliberate jump: the reader just wrote the next turn and should see it,
+  // even if they had scrolled back through the thread.
   useEffect(() => {
-    // Only inside a conversation: the welcome screen shows the pending question at its
-    // own pace, and jumping to the bottom would hide it.
     if (pendingPrompt === null || conversationId === null) return
-    const area = scrollArea.current
-    if (area === null) return
-    area.scrollTop = area.scrollHeight
-  }, [pendingPrompt, conversationId])
+    pinnedToBottom.current = true
+    setShowJumpToLatest(false)
+    scrollToLatestInstant()
+  }, [pendingPrompt, conversationId, scrollToLatestInstant])
+
+  const runCount = workflow?.runs.length ?? 0
+  const loadedDetailCount = Object.keys(runDetails).length
 
   useEffect(() => {
-    // Follow the stream only while there is a run to follow. The welcome screen has no
-    // events, and scrolling it to its bottom would hide the question being asked.
-    if (monitor.run === null) return
+    if (conversationId === null) return
     scrollToBottom()
-  }, [monitor.run, monitor.events.length, monitor.timeline.length, pendingPrompt, scrollToBottom])
+  }, [
+    conversationId,
+    monitor.run,
+    monitor.run?.status,
+    monitor.run?.final_output,
+    monitor.events.length,
+    monitor.timeline.length,
+    runCount,
+    loadedDetailCount,
+    pendingPrompt,
+    scrollToBottom,
+  ])
+
+  // Keep pinned to the latest message whenever the rendered thread grows (e.g. earlier
+  // turns finish fetching, ThinkingPanel expands, or markdown/artifacts lay out).
+  useEffect(() => {
+    if (conversationId === null) return
+    const content = threadContent.current
+    if (content === null || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => {
+      if (pinnedToBottom.current) {
+        scrollToLatestInstant()
+      }
+    })
+    observer.observe(content)
+    return () => observer.disconnect()
+  }, [conversationId, scrollToLatestInstant])
 
   const generateArtifact = async (format: ArtifactFormat) => {
     const run = monitor.run
@@ -270,15 +339,16 @@ export function DashboardPage({
         // A conversation is a workflow. A follow-up adds the next run to it, so the
         // earlier answer, sources and record stay in one thread instead of becoming a
         // second conversation in the sidebar.
-        const started = await monitor.startRun(message)
+        const started = await monitor.startRun(message, mode)
         setPendingPrompt(null)
         if (!started) setPrompt(message)
         return
       }
       const workflow = await api.createWorkflow({
         title: deriveTitle(message),
-        objective: message,
+        ...(message.length >= 10 ? { objective: message } : {}),
       })
+      pendingStartMode.current = mode
       setPendingStartId(workflow.id)
       onStartConversation(workflow)
       await onConversationsChanged()
@@ -303,6 +373,8 @@ export function DashboardPage({
       monitor.run !== null && turn.id === monitor.run.id ? monitor.run : runDetails[turn.id],
     )
     .filter((detail): detail is RunDetail => detail !== undefined)
+
+  const totalSources = recordedRuns.reduce((sum, detail) => sum + detail.sources.length, 0)
 
   const headerStatus =
     monitor.run !== null
@@ -354,6 +426,11 @@ export function DashboardPage({
               className="btn-quiet hidden xl:inline-flex"
             >
               Sources &amp; usage
+              {totalSources > 0 && (
+                <span className="rounded-md bg-badge px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-ink-400">
+                  {totalSources}
+                </span>
+              )}
             </button>
             <button type="button" onClick={() => onOpenRecord(conversationId)} className="btn">
               Full record
@@ -365,8 +442,13 @@ export function DashboardPage({
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="relative min-h-0 flex-1">
-        <div ref={scrollArea} className="chat-scroll h-full overflow-y-auto">
+        <div
+          ref={scrollArea}
+          onScroll={handleThreadScroll}
+          className={`chat-scroll h-full overflow-y-auto ${showWelcome ? 'hero-glow' : ''}`}
+        >
           <div
+            ref={threadContent}
             className={`mx-auto flex w-full max-w-[760px] flex-col px-4 pt-6 pb-10 sm:px-6 sm:pt-8 sm:pb-12 ${
               showWelcome ? 'min-h-full' : ''
             }`}
@@ -435,7 +517,11 @@ export function DashboardPage({
                           isCurrent={live}
                           onOpenRecord={() => onOpenRecord(workflow.id)}
                           onCancel={() => void monitor.cancelRun()}
-                          onRunAgain={() => void monitor.startRun()}
+                          onRunAgain={() => {
+                            pinnedToBottom.current = true
+                            setShowJumpToLatest(false)
+                            void monitor.startRun(turn.request_text ?? undefined, mode)
+                          }}
                           onDecision={monitor.decide}
                           onPreviewSource={(source) => setPreview({ kind: 'source', source })}
                           artifacts={live ? artifacts : []}
@@ -485,6 +571,30 @@ export function DashboardPage({
           className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-canvas via-canvas/75 to-transparent"
           aria-hidden="true"
         />
+        {showJumpToLatest && !showWelcome && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center">
+            <button
+              type="button"
+              onClick={jumpToLatest}
+              aria-label="Scroll to latest message"
+              className="material pointer-events-auto inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-hairline-strong px-3 py-1.5 text-[11.5px] font-medium text-ink-200 shadow-float transition-[border-color,color,transform] duration-150 hover:border-ember/40 hover:text-bone active:scale-95"
+            >
+              <svg
+                viewBox="0 0 16 16"
+                className="size-3.5 text-ember-soft"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M8 3.25v9.5M4 8.75 8 12.75l4-4" />
+              </svg>
+              <span>Latest</span>
+            </button>
+          </div>
+        )}
       </div>
 
       <ChatComposer
@@ -494,6 +604,8 @@ export function DashboardPage({
           if (sendError !== null) setSendError(null)
         }}
         onSubmit={() => void send()}
+        mode={mode}
+        onModeChange={setMode}
         disabled={sending}
         autoFocus={conversationId === null}
         note={

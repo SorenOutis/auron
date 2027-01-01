@@ -296,7 +296,7 @@ export function ProviderSettingsPage() {
       {providers !== null && providers.length > 0 && (
         <section
           aria-label="Provider summary"
-          className="panel grid grid-cols-3 divide-x divide-hairline"
+          className="panel grid grid-cols-1 divide-y divide-hairline sm:grid-cols-3 sm:divide-x sm:divide-y-0"
         >
           <div className="px-4 py-3.5 sm:px-5">
             <p className="text-[10.5px] font-medium text-ink-500">Configured</p>
@@ -312,7 +312,13 @@ export function ProviderSettingsPage() {
           </div>
           <div className="px-4 py-3.5 sm:px-5">
             <p className="text-[10.5px] font-medium text-ink-500">Fallback ready</p>
-            <p className="mt-1 text-[18px] font-semibold tracking-[-0.02em] tabular-nums text-bone">
+            <p className="mt-1 flex items-center gap-2 text-[18px] font-semibold tracking-[-0.02em] tabular-nums text-bone">
+              <span
+                className={`glyph ${
+                  providers.some((p) => p.fallback_eligible) ? 'glyph-ok' : 'glyph-idle'
+                }`}
+                aria-hidden="true"
+              />
               {providers.filter((p) => p.fallback_eligible).length}
             </p>
           </div>

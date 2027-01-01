@@ -194,6 +194,40 @@ async def test_a_follow_up_hands_the_agents_the_earlier_turn(stack: Stack):
     assert "Do not reuse citation labels from the earlier answer" in objective
 
 
+async def test_a_multi_turn_follow_up_includes_all_earlier_turns(stack: Stack):
+    async with stack.client() as client:
+        workflow = await _create_workflow(client, title="hello", objective=None)
+        first = await _start_run(client, workflow["id"])
+        first_run = await _wait_for_terminal(client, first.json()["run"]["id"])
+
+        second_msg = "My favorite color is cobalt blue."
+        follow_up_2 = await _start_run(client, workflow["id"], message=second_msg)
+        second_run = await _wait_for_terminal(client, follow_up_2.json()["run"]["id"])
+
+        third_msg = "What was my first message and favorite color?"
+        follow_up_3 = await _start_run(client, workflow["id"], message=third_msg)
+        third_run = await _wait_for_terminal(client, follow_up_3.json()["run"]["id"])
+
+    async with stack.maker() as session:
+        step = await session.scalar(
+            select(WorkflowStep)
+            .where(WorkflowStep.run_id == uuid.UUID(third_run["id"]))
+            .where(WorkflowStep.step_key == "orchestrator")
+        )
+
+    assert step is not None and step.input_json is not None
+    objective = step.input_json["objective"]
+    turn_1_pos = objective.index("Turn 1 — User:")
+    turn_2_pos = objective.index("Turn 2 — User:")
+    follow_up_pos = objective.index("Follow-up request:")
+    assert turn_1_pos < turn_2_pos < follow_up_pos
+    assert "hello" in objective[turn_1_pos:turn_2_pos]
+    assert first_run["final_output"].strip()[:100] in objective[turn_1_pos:turn_2_pos]
+    assert second_msg in objective[turn_2_pos:follow_up_pos]
+    assert second_run["final_output"].strip()[:100] in objective[turn_2_pos:follow_up_pos]
+    assert third_msg in objective[follow_up_pos:]
+
+
 # --- paging and input validation -----------------------------------------
 
 

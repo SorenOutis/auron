@@ -86,6 +86,7 @@ export function AssistantTurn({
   isCurrent?: boolean
 }) {
   const [note, setNote] = useState('')
+  const [copied, setCopied] = useState(false)
   const active = isActiveStatus(run.status)
   const runningStep = run.steps.find((step) => step.status === 'running')
   const current = runningStep !== undefined ? labelForNode(nodeBase(runningStep.step_key)) : null
@@ -99,6 +100,17 @@ export function AssistantTurn({
   const decide = async (decision: ApprovalDecision) => {
     await onDecision(decision, note.trim(), run.draft_hash ?? null)
     setNote('')
+  }
+
+  const copyAnswer = async () => {
+    if (run.final_output === null) return
+    try {
+      await navigator.clipboard?.writeText(run.final_output)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1800)
+    } catch {
+      // Clipboard may be unavailable in restricted contexts.
+    }
   }
 
   return (
@@ -143,9 +155,21 @@ export function AssistantTurn({
 
         {run.final_output !== null ? (
           <div className="mt-5">
-            <div className="flex items-baseline justify-between gap-4">
+            <div className="flex items-center justify-between gap-4">
               <span className="text-[11px] font-medium text-ink-500">{outputLabel(run)}</span>
-              <span className="text-[10px] text-ink-600">{wordCount(run.final_output)} words</span>
+              <div className="flex items-center gap-2">
+                <span className="text-[10.5px] tabular-nums text-ink-600">
+                  {wordCount(run.final_output)} words
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void copyAnswer()}
+                  aria-label="Copy answer"
+                  className="btn-quiet h-6 px-2 py-0 text-[10.5px]"
+                >
+                  {copied ? 'Copied' : 'Copy'}
+                </button>
+              </div>
             </div>
             <div className="mt-2.5 max-w-[68ch] text-[14.5px] leading-[1.72]">
               <Markdown source={run.final_output} />

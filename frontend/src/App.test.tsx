@@ -329,8 +329,17 @@ describe('DashboardPage', () => {
 
     // Only the newest turn offers to run again or take the answer with you; the earlier
     // turns are history, not a second live run.
-    expect(screen.getAllByRole('button', { name: /Run again/ })).toHaveLength(1)
+    const runAgain = screen.getByRole('button', { name: /Run again/ })
     expect(screen.getAllByText('Take this answer with you?')).toHaveLength(1)
+
+    // Retrying a follow-up re-sends that turn's request_text rather than Turn 1.
+    mockedApi.startRun.mockResolvedValue({
+      run: { ...RUN_SUMMARY, id: 'r3', run_number: 3, request_text: 'What about bufferbloat?' },
+      created: true,
+    })
+    fireEvent.click(runAgain)
+    await waitFor(() => expect(mockedApi.startRun).toHaveBeenCalledTimes(1))
+    expect(mockedApi.startRun.mock.calls[0][2]).toBe('What about bufferbloat?')
   })
 
   it('says so when an earlier turn cannot be loaded', async () => {
@@ -478,6 +487,74 @@ describe('DashboardPage', () => {
     expect(mockedApi.startRun.mock.calls[0][0]).toBe('w-new')
     // A UUID, because the server rejects a missing or empty idempotency key outright.
     expect(mockedApi.startRun.mock.calls[0][1]).toMatch(/^[0-9a-f-]{36}$/)
+  })
+
+  it('omits objective for short greetings like "hello" so backend validation passes', async () => {
+    const task = 'hello'
+    mockedApi.me.mockResolvedValue(USER)
+    mockedApi.listWorkflows.mockResolvedValue({ items: [], next_cursor: null })
+    mockedApi.listProviders.mockResolvedValue([PROVIDER])
+    const created: Workflow = {
+      ...WORKFLOW,
+      id: 'w-hello',
+      title: task,
+      objective: task,
+      status: 'draft',
+      created_at: NOW,
+      updated_at: NOW,
+    }
+    mockedApi.createWorkflow.mockResolvedValue(created)
+    mockedApi.getWorkflow.mockResolvedValue({ ...created, runs: [] })
+    mockedApi.startRun.mockResolvedValue({
+      run: { ...RUN_SUMMARY, id: 'r-hello', workflow_id: 'w-hello', status: 'planning' },
+      created: true,
+    })
+    mockedApi.getRun.mockResolvedValue({
+      ...RUN,
+      id: 'r-hello',
+      workflow_id: 'w-hello',
+      status: 'planning',
+      final_output: null,
+      steps: [],
+      sources: [],
+    })
+
+    render(<App />)
+
+    fireEvent.change(await screen.findByLabelText('Message Auron'), {
+      target: { value: task },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
+
+    await waitFor(() => expect(mockedApi.createWorkflow).toHaveBeenCalledTimes(1))
+    expect(mockedApi.createWorkflow.mock.calls[0][0]).toEqual({ title: task })
+    await waitFor(() => expect(mockedApi.startRun).toHaveBeenCalledTimes(1))
+  })
+
+  it('shows a floating Latest button when scrolled up and jumps back to the bottom', async () => {
+    mockedApi.me.mockResolvedValue(USER)
+    mockedApi.listWorkflows.mockResolvedValue({ items: [WORKFLOW], next_cursor: null })
+    mockedApi.getWorkflow.mockResolvedValue({ ...WORKFLOW, runs: [RUN_SUMMARY] })
+    mockedApi.getRun.mockResolvedValue(RUN)
+    mockedApi.listProviders.mockResolvedValue([PROVIDER])
+
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: /^Computer networking/ }))
+    const answerHeading = await screen.findByRole('heading', { level: 1, name: 'Answer' })
+
+    const scroller = answerHeading.closest('.chat-scroll') as HTMLDivElement
+    expect(scroller).toBeTruthy()
+    Object.defineProperty(scroller, 'scrollHeight', { value: 1200, configurable: true })
+    Object.defineProperty(scroller, 'clientHeight', { value: 400, configurable: true })
+    Object.defineProperty(scroller, 'scrollTop', { value: 100, writable: true, configurable: true })
+    fireEvent.scroll(scroller)
+
+    const jump = await screen.findByRole('button', { name: 'Scroll to latest message' })
+    fireEvent.click(jump)
+    expect(scroller.scrollTop).toBe(1200)
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Scroll to latest message' })).toBeNull(),
+    )
   })
 
   it('asks for a human decision inside the conversation', async () => {

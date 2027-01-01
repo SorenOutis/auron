@@ -142,7 +142,7 @@ async def start_run(
         settings=settings,
     )
     if created:
-        service.launch_run(run.id, settings)
+        service.launch_run(run.id, settings, mode=(payload.mode if payload else "auto"))
     else:
         # A replayed key is not a new run; 200 tells the client it got what it asked
         # for without implying new work started.

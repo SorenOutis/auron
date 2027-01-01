@@ -11,6 +11,7 @@ try Ollama" is how a bad API key silently becomes a 40-minute local inference ru
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import uuid
@@ -289,22 +290,53 @@ class StructuredProbeResult:
 
 
 _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.S | re.I)
+_JSON_LITERAL_RE = re.compile(r"([:,\[]\s*)(true|false|null)\b")
+_JSON_LITERAL_MAP = {"true": "True", "false": "False", "null": "None"}
+
+
+def _parse_python_dict_fallback(candidate: str) -> dict[str, Any] | None:
+    """Safely parse a Python-style single-quoted dict emitted by a flaky model."""
+    start = candidate.find("{")
+    end = candidate.rfind("}")
+    if start == -1 or end <= start:
+        return None
+    snippet = candidate[start : end + 1]
+    normalized = _JSON_LITERAL_RE.sub(
+        lambda m: f"{m.group(1)}{_JSON_LITERAL_MAP[m.group(2)]}", snippet
+    )
+    try:
+        parsed = ast.literal_eval(normalized)
+    except (SyntaxError, ValueError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
 
 
 def extract_json_object(text: str) -> Any:
-    """Extract a JSON object from a model reply, tolerating think blocks and code fences."""
+    """Extract a JSON object from a model reply, tolerating think blocks, fences, and drift."""
     candidate = _THINK_BLOCK_RE.sub("", text).strip()
+    if "</think>" in candidate.lower():
+        candidate = re.split(r"</think>", candidate, maxsplit=1, flags=re.I)[-1].strip()
     if candidate.startswith("```"):
         candidate = re.sub(r"^```(?:json)?\s*", "", candidate)
         candidate = re.sub(r"\s*```$", "", candidate)
     try:
         return json.loads(candidate)
-    except json.JSONDecodeError:
-        start = candidate.find("{")
-        end = candidate.rfind("}")
-        if start == -1 or end <= start:
-            raise
-        return json.loads(candidate[start : end + 1])
+    except json.JSONDecodeError as first_error:
+        decoder = json.JSONDecoder()
+        idx = candidate.find("{")
+        while idx != -1:
+            try:
+                parsed, _ = decoder.raw_decode(candidate, idx)
+                if isinstance(parsed, dict):
+                    return parsed
+            except json.JSONDecodeError:
+                pass
+            idx = candidate.find("{", idx + 1)
+
+        fallback = _parse_python_dict_fallback(candidate)
+        if fallback is not None:
+            return fallback
+        raise first_error
 
 
 async def verify_structured_output(provider: ModelProvider) -> StructuredProbeResult:

@@ -33,6 +33,7 @@ from app.db.models import (
     WorkflowStep,
 )
 from app.db.session import get_sessionmaker
+from app.providers.base import Message
 from app.providers.resolver import ProviderResolver
 from app.search import SearchError
 from app.search.base import SearchProvider
@@ -726,8 +727,10 @@ async def start_run(
     raise AuronError(ErrorCode.INTERNAL, "run creation failed", status_code=500)
 
 
-def launch_run(run_id: uuid.UUID, settings: Settings) -> asyncio.Task[None]:
-    task = asyncio.create_task(execute_run(run_id, settings))
+def launch_run(
+    run_id: uuid.UUID, settings: Settings, *, mode: str = "auto"
+) -> asyncio.Task[None]:
+    task = asyncio.create_task(execute_run(run_id, settings, mode=mode))
     _active_tasks.add(task)
     task.add_done_callback(_active_tasks.discard)
     return task
@@ -736,11 +739,14 @@ def launch_run(run_id: uuid.UUID, settings: Settings) -> asyncio.Task[None]:
 # --- execution ------------------------------------------------------------
 
 
-#: How much of the previous answer is carried into a follow-up. Long enough to preserve
-#: the thread, short enough that one answer cannot crowd out the new sources and the new
-#: question. The full earlier answer remains on its own run.
+#: How much of the conversation history is carried into a follow-up. Long enough to
+#: preserve the thread across multiple turns, short enough that earlier answers cannot
+#: crowd out the new sources and the new question. Full earlier answers remain on their
+#: own runs.
 _MAX_PRIOR_ANSWER_CHARS = 6000
+_MAX_OLDER_ANSWER_CHARS = 3000
 _MAX_PRIOR_REQUEST_CHARS = 1200
+_MAX_HISTORY_CHARS = 18000
 
 
 def _clip(text: str, limit: int) -> str:
@@ -751,50 +757,148 @@ def _clip(text: str, limit: int) -> str:
 
 
 async def _run_objective(
-    session: AsyncSession, run: WorkflowRun, workflow: Workflow
+    session: AsyncSession,
+    run: WorkflowRun,
+    workflow: Workflow,
+    *,
+    mode: str = "auto",
 ) -> str:
     """The objective this run's agents receive.
 
     An initial run uses the workflow objective unchanged. A follow-up is raw text, so it
-    needs the previous turn around it to be intelligible to a researcher that has never
-    seen this conversation. The raw text stays in `request_text` for the chat; only the
-    engine sees this composed version.
+    needs the earlier turns around it to be intelligible to agents that have never seen
+    this conversation. The raw text stays in `request_text` for the chat; only the engine
+    sees this composed version.
     """
     request = (run.request_text or "").strip()
     if not request:
         return workflow.objective
 
-    prior = await session.scalar(
-        select(WorkflowRun)
-        .where(
-            WorkflowRun.workflow_id == workflow.id,
-            WorkflowRun.run_number < run.run_number,
-            WorkflowRun.final_output.is_not(None),
+    priors = [
+        prior
+        for prior in (
+            await session.execute(
+                select(WorkflowRun)
+                .where(
+                    WorkflowRun.workflow_id == workflow.id,
+                    WorkflowRun.run_number < run.run_number,
+                    WorkflowRun.final_output.is_not(None),
+                )
+                .order_by(WorkflowRun.run_number.asc())
+            )
         )
-        .order_by(WorkflowRun.run_number.desc())
-        .limit(1)
-    )
-    if prior is None or not (prior.final_output or "").strip():
+        .scalars()
+        .all()
+        if (prior.final_output or "").strip()
+    ]
+    if not priors:
         return request
 
-    prior_request = prior.request_text or workflow.objective
     nl = chr(10)
+    selected: list[str] = []
+    used_chars = 0
+    for index, prior in enumerate(reversed(priors)):
+        is_latest = index == 0
+        answer_limit = _MAX_PRIOR_ANSWER_CHARS if is_latest else _MAX_OLDER_ANSWER_CHARS
+        prior_request = prior.request_text or workflow.objective
+        block = (
+            f"Turn {prior.run_number} — User:{nl}"
+            + _clip(prior_request, _MAX_PRIOR_REQUEST_CHARS)
+            + nl
+            + nl
+            + f"Turn {prior.run_number} — Assistant "
+            "(earlier citation labels belong only to that turn):"
+            + nl
+            + _clip(prior.final_output or "", answer_limit)
+        )
+        if selected and used_chars + len(block) > _MAX_HISTORY_CHARS:
+            break
+        selected.append(block)
+        used_chars += len(block)
+
+    trimmed = len(selected) < len(priors)
+    selected.reverse()
+
     sections = [
-        "This is a follow-up in an ongoing conversation. Answer the new request in the "
-        "context of the earlier exchange; do not restart the original task.",
-        f"Earlier request:{nl}" + _clip(prior_request, _MAX_PRIOR_REQUEST_CHARS),
-        "Earlier answer, for context only. Its citation labels belong to the earlier run:"
-        + nl
-        + _clip(prior.final_output or "", _MAX_PRIOR_ANSWER_CHARS),
-        f"Follow-up request:{nl}" + request,
-        "Retrieve fresh web sources for the follow-up, and cite only the sources retrieved "
-        "in this run. Do not reuse citation labels from the earlier answer.",
+        "This is a follow-up in an ongoing conversation. Read the conversation history "
+        "below and respond naturally in context; do not restart earlier tasks.",
     ]
+    if trimmed:
+        sections.append("(Earlier turns omitted for length.)")
+    sections.extend(selected)
+    sections.append(f"Follow-up request:{nl}" + request)
+    if mode == "chat":
+        sections.append(
+            "Respond naturally and conversationally using the conversation history above. "
+            "Do not fabricate citations or reuse citation labels from the earlier answer."
+        )
+    else:
+        sections.append(
+            "If web research is needed for this follow-up, retrieve fresh web sources and "
+            "cite only the sources retrieved in this run. Do not reuse citation labels "
+            "from the earlier answer. If this is a conversational follow-up that can be "
+            "answered directly from the conversation history or general knowledge, answer "
+            "directly without web search."
+        )
     return (nl + nl).join(sections)
 
 
+async def _conversation_history(
+    session: AsyncSession, run: WorkflowRun, workflow: Workflow
+) -> list[Message]:
+    """Chronological alternating user/assistant messages for native multi-turn chat."""
+    request = (run.request_text or "").strip()
+    if not request:
+        return []
+
+    priors = [
+        prior
+        for prior in (
+            await session.execute(
+                select(WorkflowRun)
+                .where(
+                    WorkflowRun.workflow_id == workflow.id,
+                    WorkflowRun.run_number < run.run_number,
+                    WorkflowRun.final_output.is_not(None),
+                )
+                .order_by(WorkflowRun.run_number.asc())
+            )
+        )
+        .scalars()
+        .all()
+        if (prior.final_output or "").strip()
+    ]
+    if not priors:
+        return []
+
+    pairs: list[tuple[str, str]] = []
+    used_chars = 0
+    for index, prior in enumerate(reversed(priors)):
+        is_latest = index == 0
+        answer_limit = _MAX_PRIOR_ANSWER_CHARS if is_latest else _MAX_OLDER_ANSWER_CHARS
+        user_text = _clip(prior.request_text or workflow.objective, _MAX_PRIOR_REQUEST_CHARS)
+        assistant_text = _clip(prior.final_output or "", answer_limit)
+        size = len(user_text) + len(assistant_text)
+        if pairs and used_chars + size > _MAX_HISTORY_CHARS:
+            break
+        pairs.append((user_text, assistant_text))
+        used_chars += size
+
+    pairs.reverse()
+    messages: list[Message] = []
+    for user_text, assistant_text in pairs:
+        messages.append({"role": "user", "content": user_text})
+        messages.append({"role": "assistant", "content": assistant_text})
+    return messages
+
+
 async def _build_engine(
-    session: AsyncSession, run: WorkflowRun, workflow: Workflow, settings: Settings
+    session: AsyncSession,
+    run: WorkflowRun,
+    workflow: Workflow,
+    settings: Settings,
+    *,
+    mode: str = "auto",
 ) -> WorkflowEngine | None:
     """Assemble an engine, or record why the run cannot proceed.
 
@@ -830,12 +934,15 @@ async def _build_engine(
         session,
         run=run,
         workflow=workflow,
-        objective=await _run_objective(session, run, workflow),
+        objective=await _run_objective(session, run, workflow, mode=mode),
+        current_request=(run.request_text or "").strip() or workflow.objective,
+        history=await _conversation_history(session, run, workflow),
         budgets=budgets,
         resolver=build_resolver(primary, fallback, settings),
         search=search,
         settings=settings,
         search_unavailable_reason=str(search_error) if search_error else None,
+        mode=mode,
     )
 
 
@@ -849,7 +956,9 @@ async def _close_engine(engine: WorkflowEngine) -> None:
         )
 
 
-async def execute_run(run_id: uuid.UUID, settings: Settings) -> None:
+async def execute_run(
+    run_id: uuid.UUID, settings: Settings, *, mode: str = "auto"
+) -> None:
     """Run the graph in its own session, outside any request."""
     async with get_sessionmaker()() as session:
         run = await session.get(WorkflowRun, run_id)
@@ -860,7 +969,7 @@ async def execute_run(run_id: uuid.UUID, settings: Settings) -> None:
         if workflow is None:  # pragma: no cover - cascade deletes runs with workflows
             return
 
-        engine = await _build_engine(session, run, workflow, settings)
+        engine = await _build_engine(session, run, workflow, settings, mode=mode)
         if engine is not None:
             try:
                 await engine.execute()

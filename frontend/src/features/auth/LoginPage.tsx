@@ -34,7 +34,7 @@ export function LoginPage() {
   }
 
   return (
-    <main className="relative min-h-full bg-canvas-subtle">
+    <main className="hero-glow relative min-h-full bg-canvas-subtle">
       <div className="absolute right-5 top-5 z-10">
         <ThemeSwitch value={theme} onChange={setTheme} compact />
       </div>

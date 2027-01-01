@@ -43,7 +43,7 @@ from app.db.models import (
     WorkflowSource,
     WorkflowStep,
 )
-from app.providers.base import ErrorClass, ProviderError
+from app.providers.base import ErrorClass, Message, ProviderError
 from app.providers.resolver import ProviderResolver
 from app.schemas.agent import (
     AnalysisOutput,
@@ -53,6 +53,7 @@ from app.schemas.agent import (
     ResearchOutput,
     ReviewOutput,
     WriterOutput,
+    chat_plan,
 )
 from app.search.base import SearchProvider, SearchResult
 from app.workflows.draft_diff import build_draft_diff
@@ -64,6 +65,8 @@ from app.workflows.planning import (  # noqa: F401
     EngineError,
     GraphState,
     RunCancelled,
+    apply_run_mode,
+    is_trivial_greeting,
     mask_plan,
     planned_nodes,
 )
@@ -110,11 +113,14 @@ class WorkflowEngine:
         run: WorkflowRun,
         workflow: Workflow,
         objective: str | None = None,
+        current_request: str | None = None,
+        history: list[Message] | None = None,
         budgets: Budgets,
         resolver: ProviderResolver,
         search: SearchProvider | None,
         settings: Settings,
         search_unavailable_reason: str | None = None,
+        mode: str = "auto",
     ) -> None:
         self.session = session
         self.run = run
@@ -123,12 +129,15 @@ class WorkflowEngine:
         #: follow-up it includes the previous turn so the agents are not handed an
         #: orphaned sentence.
         self.objective = (objective or workflow.objective).strip() or workflow.objective
+        self.current_request = (current_request or "").strip() or None
+        self.history: list[Message] = list(history or [])
         self.budgets = budgets
         self.resolver = resolver
         self.search = search
         #: Kept so the run record can say *why* there is no search backend (a missing
         #: TAVILY_API_KEY is actionable; "no search provider" is not).
         self.search_unavailable_reason = search_unavailable_reason
+        self.mode = mode
         self.settings = settings
 
         #: The run's audit trail. Every emit commits before it publishes, so a client
@@ -422,8 +431,12 @@ class WorkflowEngine:
 
         builder.add_edge(START, "orchestrator")
         # Planning precedes research, so the plan is settled before any node routes on
-        # it: a plan cannot be edited halfway through the graph.
-        builder.add_edge("orchestrator", "research")
+        # it: a plan cannot be edited halfway through the graph. Direct chat skips search.
+        builder.add_conditional_edges(
+            "orchestrator",
+            self._next_after_orchestrator,
+            {"research": "research", "writer": "writer"},
+        )
         # Analysis sits between research and writing: it interprets findings that have
         # already been validated, so it has nothing to do before research exists.
         builder.add_conditional_edges(
@@ -446,6 +459,12 @@ class WorkflowEngine:
             "review", self._next_after_review, {"writer": "writer", END: END}
         )
         return builder.compile()
+
+    def _next_after_orchestrator(self, state: GraphState) -> str:
+        plan = state.get("plan") or self.plan
+        if plan is not None and not plan.include_research:
+            return "writer"
+        return "research"
 
     def _next_after_research(self, state: GraphState) -> str:
         plan = state.get("plan") or self.plan
@@ -496,23 +515,33 @@ class WorkflowEngine:
                 "max_revision_rounds": self.budgets.max_revision_rounds,
             },
         )
-        try:
-            result = await self._with_retries(
-                step,
-                lambda: orchestrator.plan_workflow(
-                    self.resolver,
-                    objective=self.objective,
-                    instructions=self.workflow.instructions,
-                    revision_round_limit=self.budgets.max_revision_rounds,
-                    max_tokens=self.budgets.max_tokens_per_call,
-                ),
-            )
-        except Exception as exc:
-            await self._fail_step(step, exc)
-            raise
+        active_prompt = self.current_request or self.objective
+        if self.mode == "chat" or (
+            self.mode == "auto" and is_trivial_greeting(active_prompt)
+        ):
+            plan = chat_plan(active_prompt)
+            result = AgentResult(output=plan)
+        else:
+            try:
+                result = await self._with_retries(
+                    step,
+                    lambda: orchestrator.plan_workflow(
+                        self.resolver,
+                        objective=self.objective,
+                        instructions=self.workflow.instructions,
+                        revision_round_limit=self.budgets.max_revision_rounds,
+                        max_tokens=self.budgets.max_tokens_per_call,
+                    ),
+                )
+            except Exception as exc:
+                await self._fail_step(step, exc)
+                raise
 
-        plan = result.output
-        assert isinstance(plan, Plan)
+            plan = result.output
+            assert isinstance(plan, Plan)
+            plan = apply_run_mode(
+                plan, self.mode, revision_limit=self.budgets.max_revision_rounds
+            )
         plan, masking_warnings = mask_plan(plan)
         self.plan = plan
         self.run.plan_json = plan.model_dump()
@@ -668,7 +697,10 @@ class WorkflowEngine:
         round_number = state.get("round", 0)
         revision_notes = state.get("revision_notes") or []
         previous_draft = state.get("draft") or ""
-        assert plan is not None and research_output is not None
+        assert plan is not None
+        direct_chat = not plan.include_research
+        if research_output is None:
+            research_output = ResearchOutput(summary="", findings=[])
 
         step_key = f"writer.r{round_number}"
         step = await self._begin_step(
@@ -695,6 +727,9 @@ class WorkflowEngine:
                     max_tokens=self.budgets.max_tokens_per_call,
                     revision_notes=revision_notes,
                     analysis_output=analysis_output,
+                    direct_chat=direct_chat,
+                    history=self.history,
+                    current_request=self.current_request,
                 ),
             )
         except Exception as exc:

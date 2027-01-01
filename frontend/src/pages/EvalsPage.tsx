@@ -193,7 +193,7 @@ export function EvalsPage() {
         <>
           <nav
             aria-label="Stored reports"
-            className="mt-7 inline-flex max-w-full flex-wrap gap-1 rounded-lg border border-hairline bg-surface-subtle p-1"
+            className="segmented mt-7 max-w-full flex-wrap"
           >
             {reports.map((item) => (
               <button
@@ -201,10 +201,8 @@ export function EvalsPage() {
                 type="button"
                 onClick={() => void openReport(item.id)}
                 aria-current={report?.id === item.id ? 'true' : undefined}
-                className={`cursor-pointer rounded-md px-3 py-1.5 text-[11.5px] font-medium transition-colors duration-150 ${
-                  report?.id === item.id
-                    ? 'bg-surface-active text-bone shadow-sm'
-                    : 'text-ink-500 hover:bg-surface-hover hover:text-ink-200'
+                className={`segmented-item px-3 py-1.5 ${
+                  report?.id === item.id ? 'segmented-item-active' : ''
                 }`}
               >
                 {item.label}
