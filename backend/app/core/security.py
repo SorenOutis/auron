@@ -51,24 +51,35 @@ def _signing_key(settings: Settings) -> str:
 
 
 def create_access_token(
-    user_id: uuid.UUID, settings: Settings, *, now: datetime | None = None
+    user_id: uuid.UUID,
+    settings: Settings,
+    *,
+    token_version: int = 0,
+    now: datetime | None = None,
 ) -> str:
     issued_at = now or datetime.now(UTC)
     payload = {
         "sub": str(user_id),
+        "ver": token_version,
         "iat": issued_at,
         "exp": issued_at + timedelta(hours=settings.auron_session_ttl_hours),
     }
     return jwt.encode(payload, _signing_key(settings), algorithm="HS256")
 
 
-def decode_access_token(token: str, settings: Settings) -> uuid.UUID | None:
-    """Return the user id, or None for any invalid, expired, or malformed token."""
+def decode_session_token(token: str, settings: Settings) -> tuple[uuid.UUID, int] | None:
+    """Return `(user_id, token_version)`, or None for any invalid/expired token."""
     try:
         payload = jwt.decode(token, _signing_key(settings), algorithms=["HS256"])
-        return uuid.UUID(payload["sub"])
-    except (jwt.PyJWTError, KeyError, ValueError):
+        return uuid.UUID(payload["sub"]), int(payload.get("ver", 0))
+    except (jwt.PyJWTError, KeyError, TypeError, ValueError):
         return None
+
+
+def decode_access_token(token: str, settings: Settings) -> uuid.UUID | None:
+    """Return the user id, or None for any invalid, expired, or malformed token."""
+    decoded = decode_session_token(token, settings)
+    return decoded[0] if decoded is not None else None
 
 
 def set_session_cookie(response: Response, token: str, settings: Settings) -> None:

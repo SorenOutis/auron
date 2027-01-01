@@ -66,6 +66,7 @@ def make_user() -> User:
         name="Administrator",
         email="admin@auron.local",
         password_hash=hash_password(PASSWORD),
+        token_version=0,
     )
     return user
 
@@ -190,6 +191,32 @@ def test_logout_clears_the_cookie(settings_obj: Settings):
         assert response.status_code == 204
         assert "auron_session=" in response.headers["set-cookie"]
         assert client.get("/api/auth/me").status_code == 401
+
+
+def test_logout_revokes_previous_session_token(settings_obj: Settings):
+    user = make_user()
+    with client_for(FakeSession(user), settings_obj) as client:
+        client.post("/api/auth/login", json={"email": user.email, "password": PASSWORD})
+        old_token = client.cookies.get("auron_session")
+        assert old_token
+
+        assert client.post("/api/auth/logout").status_code == 204
+        assert user.token_version == 1
+
+        # Replaying the pre-logout token must be rejected even though the JWT is unexpired.
+        client.cookies.set("auron_session", old_token)
+        replayed = client.get("/api/auth/me")
+        assert replayed.status_code == 401
+        assert replayed.json()["error_code"] == "unauthenticated"
+
+        # A fresh login issues a token for the incremented version and succeeds.
+        assert (
+            client.post(
+                "/api/auth/login", json={"email": user.email, "password": PASSWORD}
+            ).status_code
+            == 200
+        )
+        assert client.get("/api/auth/me").status_code == 200
 
 
 def test_login_validation_errors_use_the_documented_shape(settings_obj: Settings):

@@ -38,6 +38,8 @@ def test_offline_migration_renders_expected_ddl():
     # 0009 resolves pre-existing duplicate live runs before adding the unique index.
     assert "CREATE TEMP TABLE _auron_duplicate_active_workflows" in sql
     assert "Superseded by a newer run during the one-active-run migration." in sql
+    # 0010 adds token_version for server-side logout revocation.
+    assert "token_version" in sql
 
 
 def test_constraint_names_are_not_double_prefixed():

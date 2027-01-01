@@ -112,7 +112,7 @@ jobs:
         run: npm run build
 
   docker:
-    name: Docker (build images, validate compose)
+    name: Docker (build images, compose E2E smoke test)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -120,8 +120,67 @@ jobs:
       - name: Validate production Compose config
         run: docker compose -f docker-compose.production.yml config --quiet
 
-      - name: Build backend image
-        run: docker build -t auron-backend:ci ./backend
+      - name: Build production images
+        run: docker compose -f docker-compose.production.yml build
 
-      - name: Build frontend image
-        run: docker build -t auron-frontend:ci ./frontend
+      - name: Boot production stack and run end-to-end smoke test
+        run: |
+          set -euo pipefail
+          SECRET_KEY="$(docker compose -f docker-compose.production.yml run --rm --no-deps --entrypoint python backend -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')"
+          ADMIN_HASH="$(docker compose -f docker-compose.production.yml run --rm --no-deps --entrypoint python backend -c 'from argon2 import PasswordHasher; print(PasswordHasher().hash("ci-smoke-password"))')"
+          cat > .env.production <<EOF
+          POSTGRES_PASSWORD=ci-postgres-password
+          AURON_SECRET_KEY=${SECRET_KEY}
+          AURON_JWT_SECRET=ci-jwt-secret-long-enough-for-hs256-smoke-test
+          AURON_ADMIN_EMAIL=admin@auron.local
+          AURON_ADMIN_PASSWORD_HASH='${ADMIN_HASH}'
+          EOF
+
+          docker compose -f docker-compose.production.yml up -d --wait
+
+          # 1. nginx health endpoint
+          curl -fsS http://127.0.0.1:8080/healthz | grep -q '^ok$'
+
+          # 2. API + Postgres health endpoint via nginx proxy
+          HEALTH="$(curl -fsS http://127.0.0.1:8080/api/health)"
+          echo "health: $HEALTH"
+          echo "$HEALTH" | grep -q '"status":"ok"'
+          echo "$HEALTH" | grep -q '"ok":true'
+
+          # 3. Unauthenticated /me is 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/auth/me)" = "401"
+
+          # 4. Login returns 200 with HttpOnly + Secure auron_session cookie
+          HEADERS="$(mktemp)"
+          LOGIN_STATUS="$(curl -s -D "$HEADERS" -o /dev/null -w '%{http_code}' \
+            -H 'Content-Type: application/json' \
+            -d '{"email":"admin@auron.local","password":"ci-smoke-password"}' \
+            http://127.0.0.1:8080/api/auth/login)"
+          test "$LOGIN_STATUS" = "200"
+          grep -iq '^set-cookie: auron_session=.*HttpOnly' "$HEADERS"
+          grep -iq '^set-cookie: auron_session=.*Secure' "$HEADERS"
+
+          TOKEN="$(grep -i '^set-cookie: auron_session=' "$HEADERS" | head -n1 | sed -E 's/^[^=]+=([^;]+).*/\1/' | tr -d '\r')"
+          test -n "$TOKEN"
+          rm -f "$HEADERS"
+
+          # 5. Authenticated /me succeeds with the issued token
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H "Cookie: auron_session=$TOKEN" http://127.0.0.1:8080/api/auth/me)" = "200"
+
+          # 6. Logout returns 204 and revokes the token server-side
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Cookie: auron_session=$TOKEN" http://127.0.0.1:8080/api/auth/logout)" = "204"
+
+          # 7. Replaying the revoked token returns 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H "Cookie: auron_session=$TOKEN" http://127.0.0.1:8080/api/auth/me)" = "401"
+
+          echo "compose smoke test passed"
+
+      - name: Dump Compose logs on failure
+        if: failure()
+        run: docker compose -f docker-compose.production.yml logs --no-color
+
+      - name: Tear down production stack
+        if: always()
+        run: |
+          docker compose -f docker-compose.production.yml down -v
+          rm -f .env.production

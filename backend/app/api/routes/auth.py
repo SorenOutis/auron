@@ -8,14 +8,16 @@ from app.api.deps import AppSettings, CurrentUser, DbSession
 from app.core.errors import UnauthenticatedError
 from app.core.ratelimit import SlidingWindowLimiter
 from app.core.security import (
+    SESSION_COOKIE,
     clear_session_cookie,
     create_access_token,
+    decode_session_token,
     set_session_cookie,
     verify_password,
 )
 from app.db.models import User
 from app.schemas.auth import LoginRequest, UserOut
-from app.services.users import get_user_by_email
+from app.services.users import get_user_by_email, get_user_by_id
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -44,12 +46,29 @@ async def login(
     if user is None or not password_ok:
         raise UnauthenticatedError("Invalid email or password")
 
-    set_session_cookie(response, create_access_token(user.id, settings), settings)
+    set_session_cookie(
+        response,
+        create_access_token(user.id, settings, token_version=user.token_version or 0),
+        settings,
+    )
     return user
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
-async def logout(settings: AppSettings) -> Response:
+async def logout(
+    request: Request,
+    session: DbSession,
+    settings: AppSettings,
+) -> Response:
+    token = request.cookies.get(SESSION_COOKIE)
+    if token:
+        decoded = decode_session_token(token, settings)
+        if decoded is not None:
+            user_id, token_version = decoded
+            user = await get_user_by_id(session, user_id)
+            if user is not None and token_version == (user.token_version or 0):
+                user.token_version = (user.token_version or 0) + 1
+                await session.commit()
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
     clear_session_cookie(response, settings)
     return response
