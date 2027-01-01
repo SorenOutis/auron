@@ -56,6 +56,21 @@ startup from `AURON_ADMIN_EMAIL` / `AURON_ADMIN_PASSWORD_HASH`.
 | `GET` | `/api/profile` | student's optional academic preferences |
 | `PATCH` | `/api/profile` | update `academic_level`, `discipline`, `preferred_language`, `research_experience` |
 
+## Projects
+
+Student-owned research project containers. Every lookup returns `404` for missing or
+other-account projects.
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/api/projects` | list active projects (`?include_archived=true` to include archived) |
+| `POST` | `/api/projects` | create a research project (201) |
+| `GET` | `/api/projects/{project_id}` | project details |
+| `PATCH` | `/api/projects/{project_id}` | update metadata, stage, research questions, or keywords |
+| `DELETE` | `/api/projects/{project_id}` | delete project (204; workflows keep history with `project_id = null`) |
+| `POST` | `/api/projects/{project_id}/archive` | toggle `active` ↔ `archived` |
+| `GET` | `/api/projects/{project_id}/overview` | project summary, workflow count, and recent workflows |
+
 ## Admin
 
 All `/api/admin/*` and `/api/providers*` routes require an account with `role = 'admin'`.
