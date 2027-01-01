@@ -8,10 +8,56 @@
  * with it in the same commit.
  */
 
+export type UserRole = 'student' | 'admin'
+export type UserStatus = 'pending_verification' | 'active' | 'suspended'
+
 export interface User {
   id: string
   name: string
   email: string
+  role?: UserRole
+  status?: UserStatus
+  email_verified?: boolean
+}
+
+export interface StudentProfile {
+  user_id: string
+  academic_level: string | null
+  discipline: string | null
+  preferred_language: string | null
+  research_experience: string | null
+  updated_at: string | null
+}
+
+export interface AdminOverview {
+  total_users: number
+  active_users: number
+  pending_verification_users: number
+  suspended_users: number
+  total_workflows: number
+  total_runs: number
+  total_providers: number
+  total_tokens_used: number
+}
+
+export interface AdminUser {
+  id: string
+  name: string
+  email: string
+  role: UserRole
+  status: UserStatus
+  email_verified: boolean
+  created_at: string
+}
+
+export interface AuditEvent {
+  id: string
+  actor_id: string | null
+  action: string
+  resource_type: string
+  resource_id: string | null
+  metadata_json: Record<string, unknown>
+  created_at: string
 }
 
 export interface HealthCheck {
@@ -461,10 +507,54 @@ export const api = {
 
   me: () => request<User>('/api/auth/me'),
 
+  register: (name: string, email: string, password: string) =>
+    request<User>('/api/auth/register', { method: 'POST', body: { name, email, password } }),
+
+  verifyEmail: (token: string) =>
+    request<User>('/api/auth/verify-email', { method: 'POST', body: { token } }),
+
+  resendVerification: (email: string) =>
+    request<{ message: string }>('/api/auth/resend-verification', {
+      method: 'POST',
+      body: { email },
+    }),
+
+  forgotPassword: (email: string) =>
+    request<{ message: string }>('/api/auth/password/forgot', {
+      method: 'POST',
+      body: { email },
+    }),
+
+  resetPassword: (token: string, newPassword: string) =>
+    request<{ message: string }>('/api/auth/password/reset', {
+      method: 'POST',
+      body: { token, new_password: newPassword },
+    }),
+
   login: (email: string, password: string) =>
     request<User>('/api/auth/login', { method: 'POST', body: { email, password } }),
 
   logout: () => request<void>('/api/auth/logout', { method: 'POST' }),
+
+  getProfile: () => request<StudentProfile>('/api/profile'),
+
+  updateProfile: (input: Partial<Omit<StudentProfile, 'user_id' | 'updated_at'>>) =>
+    request<StudentProfile>('/api/profile', { method: 'PATCH', body: input }),
+
+  getAdminOverview: () => request<AdminOverview>('/api/admin/overview'),
+
+  listAdminUsers: (query?: string) => {
+    const qs = query?.trim() ? `?q=${encodeURIComponent(query.trim())}` : ''
+    return request<AdminUser[]>(`/api/admin/users${qs}`)
+  },
+
+  updateAdminUserStatus: (userId: string, status: 'active' | 'suspended', reason?: string) =>
+    request<AdminUser>(`/api/admin/users/${userId}/status`, {
+      method: 'PATCH',
+      body: { status, reason: reason ?? null },
+    }),
+
+  listAdminAuditEvents: () => request<AuditEvent[]>('/api/admin/audit-events'),
 
   listProviders: () => request<ProviderConfig[]>('/api/providers'),
 

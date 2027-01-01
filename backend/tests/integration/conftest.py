@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -71,6 +72,25 @@ async def user(db_session: AsyncSession) -> User:
         name="Test Owner",
         email=f"owner-{uuid.uuid4().hex[:8]}@auron.local",
         password_hash=hash_password("not-used-by-these-tests"),
+        role="admin",
+        status="active",
+        email_verified_at=datetime.now(UTC),
+    )
+    db_session.add(account)
+    await db_session.flush()
+    return account
+
+
+@pytest.fixture
+async def student_user(db_session: AsyncSession) -> User:
+    account = User(
+        id=uuid.uuid4(),
+        name="Test Student",
+        email=f"student-{uuid.uuid4().hex[:8]}@auron.local",
+        password_hash=hash_password("not-used-by-these-tests"),
+        role="student",
+        status="pending_verification",
+        email_verified_at=None,
     )
     db_session.add(account)
     await db_session.flush()
@@ -84,6 +104,9 @@ async def other_user(db_session: AsyncSession) -> User:
         name="Someone Else",
         email=f"other-{uuid.uuid4().hex[:8]}@auron.local",
         password_hash=hash_password("not-used-by-these-tests"),
+        role="admin",
+        status="active",
+        email_verified_at=datetime.now(UTC),
     )
     db_session.add(account)
     await db_session.flush()

@@ -38,20 +38,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setStatus('authenticated')
   }, [])
 
+  const register = useCallback(async (name: string, email: string, password: string) => {
+    const current = await api.register(name, email, password)
+    setUser(current)
+    setStatus('authenticated')
+  }, [])
+
+  const refreshUser = useCallback(async () => {
+    const current = await api.me()
+    setUser(current)
+    setStatus('authenticated')
+  }, [])
+
   const signOut = useCallback(async () => {
     try {
       await api.logout()
     } finally {
-      // Even if the request fails, drop the local session so the UI cannot show a
-      // signed-in state backed by a cookie that no longer exists.
       setUser(null)
       setStatus('anonymous')
     }
   }, [])
 
   const value = useMemo<AuthContextValue>(
-    () => ({ user, status, signIn, signOut }),
-    [user, status, signIn, signOut],
+    () => ({ user, status, signIn, register, refreshUser, signOut }),
+    [user, status, signIn, register, refreshUser, signOut],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

@@ -82,6 +82,13 @@ class Settings(BaseSettings):
     #: less than 30 minutes, so a legitimately slow run is not cut off mid-step.
     auron_run_stall_seconds: int = Field(default=0, ge=0)
 
+    # --- Student identity & registration ---
+    registration_enabled: bool = True
+    require_email_verification: bool = True
+    verification_token_ttl_hours: int = Field(default=24, ge=1, le=168)
+    password_reset_token_ttl_hours: int = Field(default=2, ge=1, le=24)
+    public_base_url: str = "http://localhost:5173"
+
     # --- Live monitoring (plan 11.2) ---
     #: Comment frame interval on the SSE stream, chosen to stay under the 60-second idle
     #: timeout most proxies apply. Tests set it low so a heartbeat is observable.

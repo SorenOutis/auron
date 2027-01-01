@@ -9,6 +9,7 @@ import { LoginPage } from './features/auth/LoginPage'
 import { api } from './lib/api'
 import type { Workflow } from './lib/api'
 import { HOME, navigate, replaceRoute, useRoute } from './lib/router'
+import { AdminPage } from './pages/AdminPage'
 import { DashboardPage } from './pages/DashboardPage'
 import { EvalsPage } from './pages/EvalsPage'
 import { ProviderSettingsPage } from './pages/ProviderSettingsPage'
@@ -66,6 +67,7 @@ function Workspace() {
     if (view === 'providers') navigate({ view: 'providers' })
     else if (view === 'skills') navigate({ view: 'skills' })
     else if (view === 'evals') navigate({ view: 'evals' })
+    else if (view === 'admin') navigate({ view: 'admin' })
     else navigate(HOME)
   }
 
@@ -77,6 +79,7 @@ function Workspace() {
     if (route.view === 'providers') document.title = 'Model providers · Auron'
     else if (route.view === 'skills') document.title = 'Skills · Auron'
     else if (route.view === 'evals') document.title = 'Evaluations · Auron'
+    else if (route.view === 'admin') document.title = 'Admin console · Auron'
     else if (title !== null && route.view === 'workflow')
       document.title = `${title} · Full record · Auron`
     else if (title !== null) document.title = `${title} · Auron`
@@ -111,6 +114,7 @@ function Workspace() {
       {route.view === 'providers' && <ProviderSettingsPage />}
       {route.view === 'skills' && <SkillsPage />}
       {route.view === 'evals' && <EvalsPage />}
+      {route.view === 'admin' && <AdminPage />}
       {route.view === 'workflow' && openWorkflowId !== null && (
         <WorkflowPage
           key={openWorkflowId}

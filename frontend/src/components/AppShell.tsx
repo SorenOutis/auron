@@ -18,18 +18,26 @@ import {
   statusWord,
 } from '../lib/status'
 
-export type View = 'dashboard' | 'providers' | 'evals' | 'skills' | 'workflow'
+export type View = 'dashboard' | 'providers' | 'evals' | 'skills' | 'admin' | 'workflow'
 
 // The workflow view is reached from a conversation, so it is not a nav destination.
 const NAV: {
   view: Exclude<View, 'workflow' | 'dashboard'>
   label: string
   hint: string
+  adminOnly?: boolean
   icon: () => ReactNode
 }[] = [
-  { view: 'providers', label: 'Providers', hint: 'Models and fallbacks', icon: ProvidersIcon },
+  {
+    view: 'providers',
+    label: 'Providers',
+    hint: 'Models and fallbacks',
+    adminOnly: true,
+    icon: ProvidersIcon,
+  },
   { view: 'skills', label: 'Skills', hint: 'Reusable playbooks', icon: SkillsIcon },
   { view: 'evals', label: 'Evaluations', hint: 'Stored suite reports', icon: EvalsIcon },
+  { view: 'admin', label: 'Admin', hint: 'Users & audit', adminOnly: true, icon: EvalsIcon },
 ]
 
 function PlusIcon({ size = 14 }: { size?: number }) {
@@ -495,7 +503,7 @@ function SidebarBody({
       <div className="border-t border-hairline px-3 pb-2 pt-3">
         <p className="px-2 text-[10.5px] font-medium text-ink-600">Workspace</p>
         <nav aria-label="Workspace" className="mt-1 space-y-0.5">
-          {NAV.map((item) => {
+          {NAV.filter((item) => !item.adminOnly || (user?.role ?? 'admin') === 'admin').map((item) => {
             const active = current === item.view
             return (
               <button
@@ -603,7 +611,7 @@ export function AppShell({
   onSidebarOpenChange?: (open: boolean) => void
   children: ReactNode
 }) {
-  const { signOut } = useAuth()
+  const { user, signOut } = useAuth()
   const { setTheme } = useTheme()
   const [mobileOpen, setMobileOpen] = useState(false)
   const [internalSidebarOpen, setInternalSidebarOpen] = useState(true)
@@ -663,16 +671,42 @@ export function AppShell({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [setSidebarOpen])
 
+  const isAdmin = (user?.role ?? 'admin') === 'admin'
+  const needsEmailVerification = user?.role === 'student' && user.email_verified === false
+  const [resendState, setResendState] = useState<'idle' | 'sending' | 'sent'>('idle')
+
+  const handleResendVerification = useCallback(async () => {
+    if (!user?.email) return
+    setResendState('sending')
+    try {
+      await api.resendVerification(user.email)
+      setResendState('sent')
+    } catch {
+      setResendState('idle')
+    }
+  }, [user?.email])
+
   const commands = useMemo<CommandItem[]>(() => {
     const items: CommandItem[] = [
       { id: 'action:new', label: 'New chat', group: 'Actions', hint: 'Start task', action: onNewChat },
-      {
-        id: 'nav:providers',
-        label: 'Open Providers',
-        group: 'Navigate',
-        hint: 'Models & fallbacks',
-        action: () => onNavigate('providers'),
-      },
+      ...(isAdmin
+        ? [
+            {
+              id: 'nav:providers',
+              label: 'Open Providers',
+              group: 'Navigate',
+              hint: 'Models & fallbacks',
+              action: () => onNavigate('providers'),
+            },
+            {
+              id: 'nav:admin',
+              label: 'Open Admin console',
+              group: 'Navigate',
+              hint: 'Users & audit',
+              action: () => onNavigate('admin'),
+            },
+          ]
+        : []),
       {
         id: 'nav:skills',
         label: 'Open Skills',
@@ -747,9 +781,11 @@ export function AppShell({
         ? 'Skills'
         : current === 'evals'
           ? 'Evaluations'
-          : current === 'workflow'
-            ? 'Full record'
-            : null
+          : current === 'admin'
+            ? 'Admin console'
+            : current === 'workflow'
+              ? 'Full record'
+              : null
 
   return (
     <div className="h-full bg-canvas">
@@ -828,6 +864,27 @@ export function AppShell({
               <PlusIcon />
             </button>
           </div>
+
+          {needsEmailVerification && (
+            <div
+              role="status"
+              className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber/25 bg-amber/[0.08] px-4 py-2 text-[12px] text-amber"
+            >
+              <span>Please verify your email address before running AI workflows.</span>
+              <button
+                type="button"
+                disabled={resendState !== 'idle'}
+                onClick={() => void handleResendVerification()}
+                className="cursor-pointer rounded-md border border-amber/30 bg-surface px-2.5 py-1 text-[11px] font-medium text-bone hover:bg-surface-hover disabled:opacity-60"
+              >
+                {resendState === 'sent'
+                  ? 'Verification sent'
+                  : resendState === 'sending'
+                    ? 'Sending…'
+                    : 'Resend verification email'}
+              </button>
+            </div>
+          )}
 
           {current === 'dashboard' ? (
             <div id="main-content" tabIndex={-1} className="relative flex min-h-0 flex-1 flex-col outline-none">
