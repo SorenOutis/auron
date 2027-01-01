@@ -124,3 +124,100 @@ def test_format_apa7_complete_and_missing_warnings() -> None:
     assert "Missing publication year" in sparse_warnings
     assert "Missing journal/venue" in sparse_warnings
     assert "Missing DOI and URL" in sparse_warnings
+
+    # Single author, URL fallback, 3 authors, 21+ authors, and empty title.
+    url_only = AcademicWorkCandidate(
+        title="Web Study",
+        authors=["Plato", "Aristotle", "Socrates"],
+        publication_year=2023,
+        landing_page_url="https://example.org/study",
+    )
+    url_apa, url_warnings = format_apa7(url_only)
+    assert "Plato, Aristotle, & Socrates" in url_apa
+    assert "https://example.org/study" in url_apa
+    assert "No DOI on record; using landing page URL" in url_warnings
+
+    many = AcademicWorkCandidate(
+        title="Large Consortium Paper",
+        authors=[f"Author {i}" for i in range(25)],
+        publication_year=2022,
+        venue="Nature",
+        doi="10.1000/nature.2022",
+    )
+    many_apa, _ = format_apa7(many)
+    assert "..." in many_apa
+
+    empty_title = AcademicWorkCandidate(title="")
+    _, empty_warnings = format_apa7(empty_title)
+    assert "Missing title" in empty_warnings
+
+
+async def test_openalex_and_crossref_filters_and_doi_resolution() -> None:
+    def oa_handler(request: httpx.Request) -> httpx.Response:
+        flt = request.url.params["filter"]
+        assert "from_publication_date:2020-01-01" in flt
+        assert "to_publication_date:2025-12-31" in flt
+        assert "is_oa:true" in flt
+        return httpx.Response(200, json={"results": [{"title": ""}]})
+
+    def cr_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/10.1000/missing"):
+            return httpx.Response(404)
+        if request.url.path.endswith("/10.1000/found"):
+            return httpx.Response(
+                200,
+                json={
+                    "message": {
+                        "DOI": "10.1000/found",
+                        "title": ["Found Study"],
+                        "abstract": "<jats:p>Clean text</jats:p>",
+                    }
+                },
+            )
+        return httpx.Response(
+            200,
+            json={"message": {"items": [{"title": ["CR Hit"], "DOI": "10.1000/hit"}]}},
+        )
+
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(oa_handler)) as oa_client,
+        httpx.AsyncClient(transport=httpx.MockTransport(cr_handler)) as cr_client,
+    ):
+        oa = OpenAlexConnector(http_client=oa_client)
+        assert await oa.search("test", year_from=2020, year_to=2025, open_access_only=True) == []
+
+        cr = CrossrefConnector(http_client=cr_client)
+        hits = await cr.search("test", year_from=2020, year_to=2025)
+        assert len(hits) == 1
+        assert await cr.resolve_doi("10.1000/missing") is None
+        assert await cr.resolve_doi("invalid") is None
+        found = await cr.resolve_doi("https://doi.org/10.1000/found")
+        assert found is not None and found.abstract == "Clean text"
+
+
+def test_deduplicate_merges_by_title_author_year_without_doi() -> None:
+    a = AcademicWorkCandidate(
+        title="Urban Heat Islands",
+        authors=["Ana Cruz"],
+        publication_year=2021,
+        provenance={"openalex": "W1"},
+    )
+    b = AcademicWorkCandidate(
+        title="urban heat islands!",
+        authors=["Ana Cruz"],
+        publication_year=2021,
+        venue="Urban Climate",
+        abstract="Summary text",
+        publisher="Elsevier",
+        work_type="article",
+        is_open_access=True,
+        landing_page_url="https://example.org",
+        full_text_url="https://example.org/full.pdf",
+        doi="10.9999/uhi.2021",
+        provenance={"crossref": "10.9999/uhi.2021"},
+    )
+    merged = deduplicate_works([a, b])
+    assert len(merged) == 1
+    assert merged[0].doi == "10.9999/uhi.2021"
+    assert merged[0].venue == "Urban Climate"
+    assert merged[0].full_text_url == "https://example.org/full.pdf"

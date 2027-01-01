@@ -74,6 +74,37 @@ async def test_library_project_sources_matrix_and_citations_flow(client: AsyncCl
     assert "Reyes, E." in citations.json()[0]["apa7"]
     assert "https://doi.org/10.1000/hydro.2025.001" in citations.json()[0]["apa7"]
 
+    # List endpoints, duplicate saves, and project source metadata creation.
+    assert len((await client.get("/api/library/sources")).json()) == 1
+    dup_saved = await client.post("/api/library/sources", json={"work": _SAMPLE_WORK})
+    assert dup_saved.status_code == 201
+    assert dup_saved.json()["id"] == lib_id
+
+    proj_sources = await client.get(f"/api/projects/{project_id}/sources")
+    assert len(proj_sources.json()) == 1
+    dup_attached = await client.post(
+        f"/api/projects/{project_id}/sources", json={"work_id": work_id}
+    )
+    assert dup_attached.status_code == 201
+    assert dup_attached.json()["id"] == proj_src_id
+
+    assert len((await client.get(f"/api/projects/{project_id}/literature-matrix")).json()) == 1
+
+    # Add a second source directly via work metadata (upsert path).
+    via_work = await client.post(
+        f"/api/projects/{project_id}/sources",
+        json={
+            "work": {
+                "title": _SAMPLE_WORK["title"],
+                "publication_year": 2025,
+                "abstract": "Updated abstract",
+                "venue": "Journal of Hydrology",
+                "provenance": {"crossref": "10.1000/hydro.2025.001"},
+            }
+        },
+    )
+    assert via_work.status_code == 201
+
     # Cleanup endpoints.
     assert (await client.delete(f"/api/literature-matrix/{entry_id}")).status_code == 204
     assert (
