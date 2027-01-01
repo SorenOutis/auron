@@ -71,6 +71,25 @@ other-account projects.
 | `POST` | `/api/projects/{project_id}/archive` | toggle `active` ↔ `archived` |
 | `GET` | `/api/projects/{project_id}/overview` | project summary, workflow count, and recent workflows |
 
+## Academic Discovery, Library & Literature Matrix
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/api/academic/search` | query OpenAlex & Crossref with deduplication (`?q=&limit=&year_from=&year_to=&open_access_only=`) |
+| `GET` | `/api/academic/works/resolve-doi` | resolve and verify a DOI via Crossref (`?doi=`) |
+| `GET` | `/api/library/sources` | student's personal saved source library |
+| `POST` | `/api/library/sources` | save/upsert an academic work to the personal library (201) |
+| `PATCH` | `/api/library/sources/{source_id}` | update `reading_status`, `notes`, or `tags` |
+| `DELETE` | `/api/library/sources/{source_id}` | remove a source from the personal library (204) |
+| `GET` | `/api/projects/{project_id}/sources` | list sources attached to a research project |
+| `POST` | `/api/projects/{project_id}/sources` | attach a work (`work_id` or `work`) to a project (201) |
+| `DELETE` | `/api/projects/{project_id}/sources/{source_id}` | detach a source from a project (204) |
+| `GET` | `/api/projects/{project_id}/literature-matrix` | list structured study comparison rows for a project |
+| `POST` | `/api/projects/{project_id}/literature-matrix` | create/update a matrix row for a project source (201) |
+| `PATCH` | `/api/literature-matrix/{entry_id}` | update matrix fields (`theme`, `design`, `sample`, `variables`, `method`, `findings`, `limitations`, `relevance`, `evidence_excerpt`) |
+| `DELETE` | `/api/literature-matrix/{entry_id}` | remove a matrix row (204) |
+| `GET` | `/api/projects/{project_id}/citations` | deterministic APA 7 references with missing-field warnings |
+
 ## Admin
 
 All `/api/admin/*` and `/api/providers*` routes require an account with `role = 'admin'`.

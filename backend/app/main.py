@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse
 
 from app import __version__
 from app.api.routes import (
+    academic,
     admin,
     auth,
     evals,
@@ -151,6 +152,7 @@ def create_app(settings: Settings | None = None, *, seed: bool = True) -> FastAP
     app.include_router(auth.router)
     app.include_router(profile.router)
     app.include_router(projects.router)
+    app.include_router(academic.router)
     app.include_router(admin.router)
     app.include_router(providers.router)
     app.include_router(workflows.router)

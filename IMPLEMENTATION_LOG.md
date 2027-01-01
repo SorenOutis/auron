@@ -37,3 +37,17 @@
 - **Tests added:** `backend/tests/test_projects_schemas.py`, `backend/tests/integration/test_projects_api.py`.
 - **Docs updated:** `docs/API.md` (`/api/projects*`).
 - **Status:** `PASS`
+
+## Phases 3 & 4 — Academic Discovery, Source Library, Literature Matrix & APA 7
+- **Date:** 2027-01-02
+- **Branch:** `feat/phase3-4-academic-discovery-and-matrix`
+- **Migration:** `0014_academic_sources_and_matrix.py` (applied cleanly to local PostgreSQL 17: `0013_research_projects -> 0014_academic_sources_and_matrix`).
+- **Commands executed:**
+  - `cd backend && uv run alembic upgrade head` → `PASS`
+  - `cd backend && uv run ruff check app tests` → `All checks passed!`
+  - `cd backend && uv run pytest -m "not integration" -q` → `450 passed`
+  - `cd backend && uv run pytest -m integration tests/integration/test_academic_library_api.py -q` → `2 passed`
+  - `cd frontend && npm test && npm run build` → `17 passed (17)`, `133 passed (133)`, `dist/` built in `199ms`
+- **Tests added:** `backend/tests/test_academic_connectors_and_citations.py`, `backend/tests/integration/test_academic_library_api.py`.
+- **Docs updated:** `docs/API.md` (`/api/academic/*`, `/api/library/sources*`, `/api/projects/{id}/sources*`, `/api/projects/{id}/literature-matrix*`, `/api/projects/{id}/citations`).
+- **Status:** `PASS`

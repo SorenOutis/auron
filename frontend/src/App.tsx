@@ -11,7 +11,9 @@ import type { ResearchProject, Workflow } from './lib/api'
 import { HOME, navigate, replaceRoute, useRoute } from './lib/router'
 import { AdminPage } from './pages/AdminPage'
 import { DashboardPage } from './pages/DashboardPage'
+import { DiscoveryPage } from './pages/DiscoveryPage'
 import { EvalsPage } from './pages/EvalsPage'
+import { LibraryPage } from './pages/LibraryPage'
 import { ProjectsPage } from './pages/ProjectsPage'
 import { ProviderSettingsPage } from './pages/ProviderSettingsPage'
 import { SkillsPage } from './pages/SkillsPage'
@@ -80,6 +82,8 @@ function Workspace() {
   const navigateTo = (view: View) => {
     if (view === 'providers') navigate({ view: 'providers' })
     else if (view === 'projects') navigate({ view: 'projects' })
+    else if (view === 'discovery') navigate({ view: 'discovery' })
+    else if (view === 'library') navigate({ view: 'library' })
     else if (view === 'skills') navigate({ view: 'skills' })
     else if (view === 'evals') navigate({ view: 'evals' })
     else if (view === 'admin') navigate({ view: 'admin' })
@@ -93,6 +97,8 @@ function Workspace() {
     const title = (conversations ?? []).find((item) => item.id === openId)?.title ?? null
     if (route.view === 'providers') document.title = 'Model providers · Auron'
     else if (route.view === 'projects') document.title = 'My Research · Auron'
+    else if (route.view === 'discovery') document.title = 'Research Discovery · Auron'
+    else if (route.view === 'library') document.title = 'Literature Library · Auron'
     else if (route.view === 'skills') document.title = 'Skills · Auron'
     else if (route.view === 'evals') document.title = 'Evaluations · Auron'
     else if (route.view === 'admin') document.title = 'Admin console · Auron'
@@ -143,6 +149,12 @@ function Workspace() {
           }}
           onProjectsChanged={refreshProjects}
         />
+      )}
+      {route.view === 'discovery' && (
+        <DiscoveryPage projects={projects} activeProjectId={activeProjectId} />
+      )}
+      {route.view === 'library' && (
+        <LibraryPage projects={projects} activeProjectId={activeProjectId} />
       )}
       {route.view === 'providers' && <ProviderSettingsPage />}
       {route.view === 'skills' && <SkillsPage />}

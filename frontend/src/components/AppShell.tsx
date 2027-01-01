@@ -18,7 +18,16 @@ import {
   statusWord,
 } from '../lib/status'
 
-export type View = 'dashboard' | 'providers' | 'evals' | 'skills' | 'projects' | 'admin' | 'workflow'
+export type View =
+  | 'dashboard'
+  | 'providers'
+  | 'evals'
+  | 'skills'
+  | 'projects'
+  | 'discovery'
+  | 'library'
+  | 'admin'
+  | 'workflow'
 
 // The workflow view is reached from a conversation, so it is not a nav destination.
 const NAV: {
@@ -29,6 +38,8 @@ const NAV: {
   icon: () => ReactNode
 }[] = [
   { view: 'projects', label: 'My Research', hint: 'Projects & stages', icon: SkillsIcon },
+  { view: 'discovery', label: 'Discovery', hint: 'OpenAlex & Crossref', icon: SearchIcon },
+  { view: 'library', label: 'Library', hint: 'Matrix & APA 7', icon: SkillsIcon },
   {
     view: 'providers',
     label: 'Providers',
@@ -820,15 +831,19 @@ export function AppShell({
       ? 'Model providers'
       : current === 'projects'
         ? 'My Research'
-        : current === 'skills'
-          ? 'Skills'
-          : current === 'evals'
-            ? 'Evaluations'
-            : current === 'admin'
-              ? 'Admin console'
-              : current === 'workflow'
-                ? 'Full record'
-                : null
+        : current === 'discovery'
+          ? 'Research Discovery'
+          : current === 'library'
+            ? 'Literature Library'
+            : current === 'skills'
+              ? 'Skills'
+              : current === 'evals'
+                ? 'Evaluations'
+                : current === 'admin'
+                  ? 'Admin console'
+                  : current === 'workflow'
+                    ? 'Full record'
+                    : null
 
   return (
     <div className="h-full bg-canvas">
