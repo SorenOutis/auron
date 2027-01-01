@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from app.core.settings import Settings
 from app.schemas.agent import Plan
-from app.workflows.engine import Budgets, planned_nodes
+from app.workflows.engine import Budgets, WorkflowEngine, planned_nodes
 
 
 def test_planned_nodes_follows_only_the_branches_the_plan_enabled():
@@ -46,3 +46,8 @@ def test_budget_dict_carries_every_limit_the_engine_reads():
         "max_sources_per_run",
         "max_tokens_per_call",
     }
+
+
+def test_restore_empty_checkpoint_returns_empty_state():
+    engine = WorkflowEngine.__new__(WorkflowEngine)
+    assert engine._restore({"state": {}}) == {}

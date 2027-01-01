@@ -7,7 +7,7 @@
 #
 # No `--reload`: this runs the app the way production runs it. Development uses
 # `uv run uvicorn app.main:app --reload` on the host instead.
-FROM ghcr.io/astral-sh/uv:0.13.5-python3.12-bookworm-slim AS builder
+FROM ghcr.io/astral-sh/uv:0.13.5-python3.12-trixie-slim AS builder
 
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
@@ -26,7 +26,7 @@ COPY alembic.ini ./
 RUN uv sync --locked --no-dev
 
 
-FROM python:3.12-slim-bookworm AS runtime
+FROM python:3.12-slim-trixie AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
