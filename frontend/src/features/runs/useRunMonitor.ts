@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { describeError } from '../auth/auth-context'
 import { api } from '../../lib/api'
-import type { ApprovalDecision, RunDetail, RunEvent, WorkflowDetail } from '../../lib/api'
+import type { ApprovalDecision, RunDetail, RunEvent, RunMode, WorkflowDetail } from '../../lib/api'
 import { isTerminalEvent, subscribeToRun } from '../../lib/events'
 import { buildTimeline } from '../../lib/timeline'
 import { isActiveStatus } from '../../lib/status'
@@ -164,7 +164,7 @@ export function useRunMonitor(workflowId: string | null) {
   }, [runId, runIsActive, refresh])
 
   const startRun = useCallback(
-    async (message?: string): Promise<boolean> => {
+    async (message?: string, mode?: RunMode): Promise<boolean> => {
       if (workflowId === null) return false
       setBusy(true)
       setError(null)
@@ -173,6 +173,7 @@ export function useRunMonitor(workflowId: string | null) {
           workflowId,
           crypto.randomUUID(),
           message,
+          mode,
         )
         selectedRunId.current = started.id
         await refresh(started.id)

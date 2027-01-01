@@ -1,6 +1,15 @@
 import { useEffect, useRef } from 'react'
 import type { FormEvent } from 'react'
 
+import type { RunMode } from '../../lib/api'
+
+const MODES: { value: RunMode; label: string; title: string }[] = [
+  { value: 'auto', label: 'Auto', title: 'Let Auron decide whether to search the web' },
+  { value: 'chat', label: 'Chat', title: 'Fast direct answer without web search' },
+  { value: 'research', label: 'Research', title: 'Search the web and cite sources' },
+  { value: 'deep', label: 'Deep', title: 'Full research, analysis, fact-check, and review' },
+]
+
 /**
  * The composer.
  *
@@ -18,6 +27,8 @@ export function ChatComposer({
   note,
   error,
   placeholder = 'Ask Auron to research, verify, and write…',
+  mode,
+  onModeChange,
 }: {
   value: string
   onChange: (value: string) => void
@@ -27,6 +38,8 @@ export function ChatComposer({
   note?: string
   error?: string | null
   placeholder?: string
+  mode?: RunMode
+  onModeChange?: (mode: RunMode) => void
 }) {
   const field = useRef<HTMLTextAreaElement | null>(null)
 
@@ -86,18 +99,47 @@ export function ChatComposer({
             aria-describedby={note !== undefined ? 'composer-note' : undefined}
           />
 
-          <div className="flex items-center justify-between gap-3 px-2.5 pb-2 pl-4">
-            <span id="composer-note" className="flex items-center gap-1.5 text-[10.5px] text-ink-600">
-              {note ?? (
-                <>
-                  <kbd className="kbd">↵</kbd>
-                  <span>Send</span>
-                  <span aria-hidden="true">·</span>
-                  <kbd className="kbd">⇧↵</kbd>
-                  <span>New line</span>
-                </>
-              )}
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 pb-2 pl-3">
+            {mode !== undefined && onModeChange !== undefined ? (
+              <div
+                role="radiogroup"
+                aria-label="Run mode"
+                className="inline-flex items-center gap-0.5 rounded-lg border border-hairline bg-surface-subtle p-0.5"
+              >
+                {MODES.map((option) => {
+                  const selected = mode === option.value
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      title={option.title}
+                      onClick={() => onModeChange(option.value)}
+                      className={`cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors duration-150 ${
+                        selected
+                          ? 'bg-surface text-bone shadow-sm ring-1 ring-inset ring-hairline'
+                          : 'text-ink-500 hover:text-bone'
+                      }`}
+                    >
+                      {option.label}
+                    </button>
+                  )
+                })}
+              </div>
+            ) : (
+              <span id="composer-note" className="flex items-center gap-1.5 text-[10.5px] text-ink-600">
+                {note ?? (
+                  <>
+                    <kbd className="kbd">↵</kbd>
+                    <span>Send</span>
+                    <span aria-hidden="true">·</span>
+                    <kbd className="kbd">⇧↵</kbd>
+                    <span>New line</span>
+                  </>
+                )}
+              </span>
+            )}
             <button
               type="submit"
               disabled={!canSend}
@@ -121,8 +163,14 @@ export function ChatComposer({
         </div>
 
         <p className="mt-2 hidden text-center text-[10.5px] leading-relaxed text-ink-600 sm:block">
-          Auron plans the task, retrieves sources, and checks its own claims · generated
-          content may be inaccurate
+          {mode !== undefined ? (
+            <>
+              <kbd className="kbd">↵</kbd> Send · <kbd className="kbd">⇧↵</kbd> New line ·{' '}
+              generated content may be inaccurate
+            </>
+          ) : (
+            'Auron plans the task, retrieves sources, and checks its own claims · generated content may be inaccurate'
+          )}
         </p>
       </form>
     </div>

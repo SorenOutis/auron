@@ -39,6 +39,7 @@ pipeline always researches and always writes; you choose whether the optional st
 Reply with a single JSON object with exactly these keys:
 {
   "objective_restated": "the task in one sentence, as you understand it",
+  "include_research": boolean,   // web search needed? false for casual chat, coding, or rewrites
   "include_analysis": boolean,   // an analysis step between research and writing
   "include_fact_check": boolean, // verify claims against the retrieved sources
   "include_review": boolean,     // have the draft reviewed before it is delivered
@@ -49,6 +50,11 @@ Reply with a single JSON object with exactly these keys:
 }
 
 Guidance:
+- Set include_research=false for greetings, casual conversation, brainstorming, coding
+  help, or rewriting/summarizing text already provided in the conversation. When
+  include_research=false, also set include_analysis=false and include_fact_check=false.
+- Set include_research=true for factual lookups, comparisons, current events, or claim
+  verification.
 - A task asking for facts or a summary needs research and writing, not much else.
 - A task asking for a decision, comparison, or recommendation benefits from analysis.
 - A task where accuracy carries consequences should include fact checking.
