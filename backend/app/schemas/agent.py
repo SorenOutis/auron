@@ -89,6 +89,12 @@ class Plan(BaseModel):
     )
     output_format: OutputFormat = "markdown"
     max_revision_rounds: int = Field(default=2, ge=0, le=5)
+    search_queries: list[str] = Field(
+        default_factory=list,
+        description=(
+            "1 to 3 concise, keyword-rich web search queries when include_research is true."
+        ),
+    )
     notes: str = Field(default="", description="Why these choices were made")
 
     @field_serializer("allowed_actions")

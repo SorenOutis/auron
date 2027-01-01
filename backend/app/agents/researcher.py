@@ -22,6 +22,7 @@ from app.agents.common import (
     AgentResult,
     ToolCall,
     complete_structured,
+    current_date_line,
     screen_for_injection,
     wrap_sources,
 )
@@ -102,23 +103,35 @@ async def research(
     max_tokens: int,
     temperature: float = 0.2,
 ) -> AgentResult:
-    query = plan.objective_restated.strip() or objective.strip()
+    planned_queries = [q.strip() for q in plan.search_queries if q.strip()][:3]
+    query = planned_queries[0] if planned_queries else (
+        plan.objective_restated.strip() or objective.strip()
+    )
     collected: list[SearchResult] = []
     queries: list[str] = []
     tool_calls: list[ToolCall] = []
 
     try:
-        queries.append(query)
-        found = await search.search(query, limit=min(max_sources, 6))
-        collected.extend(found)
-        tool_calls.append(ToolCall(query=query, result_count=len(found)))
-
-        if len(collected) < _MIN_USEFUL_SOURCES and _MAX_QUERIES > 1:
-            narrower = f"{query} data statistics report"
-            queries.append(narrower)
-            found = await search.search(narrower, limit=min(max_sources, 6))
+        if planned_queries:
+            for planned_query in planned_queries:
+                queries.append(planned_query)
+                found = await search.search(planned_query, limit=min(max_sources, 6))
+                collected.extend(found)
+                tool_calls.append(ToolCall(query=planned_query, result_count=len(found)))
+                if len(assign_source_ids(collected, max_sources)) >= max_sources:
+                    break
+        else:
+            queries.append(query)
+            found = await search.search(query, limit=min(max_sources, 6))
             collected.extend(found)
-            tool_calls.append(ToolCall(query=narrower, result_count=len(found)))
+            tool_calls.append(ToolCall(query=query, result_count=len(found)))
+
+            if len(collected) < _MIN_USEFUL_SOURCES and _MAX_QUERIES > 1:
+                narrower = f"{query} data statistics report"
+                queries.append(narrower)
+                found = await search.search(narrower, limit=min(max_sources, 6))
+                collected.extend(found)
+                tool_calls.append(ToolCall(query=narrower, result_count=len(found)))
     except SearchError as exc:
         raise AgentError(
             ErrorCode.SEARCH_UNAVAILABLE,
@@ -136,7 +149,7 @@ async def research(
     warnings = screen_for_injection(sources)
 
     messages: list[Message] = [
-        {"role": "system", "content": RESEARCHER_SYSTEM},
+        {"role": "system", "content": RESEARCHER_SYSTEM + "\n\n" + current_date_line()},
         {
             "role": "user",
             "content": (

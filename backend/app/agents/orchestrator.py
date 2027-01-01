@@ -21,6 +21,7 @@ from app.agents.common import (
     AgentError,
     AgentResult,
     complete_structured,
+    current_date_line,
     write_detector,
 )
 from app.core.errors import ErrorCode
@@ -46,10 +47,14 @@ Reply with a single JSON object with exactly these keys:
   "require_approval": boolean,   // a person must approve before delivery
   "output_format": "markdown",
   "max_revision_rounds": integer, // 0 to 5
+  "search_queries": ["concise keyword query 1", "concise keyword query 2"],
   "notes": "one or two sentences on why you chose these"
 }
 
 Guidance:
+- When include_research=true, emit 1 to 3 concise, non-overlapping keyword-rich web
+  search queries in search_queries (include the current year when recency matters).
+- When include_research=false, set search_queries to [].
 - Set include_research=false for greetings ("hello", "hi"), casual conversation,
   follow-up questions about earlier turns in the chat, brainstorming, coding help, or
   rewriting/summarizing text already provided in the conversation. When
@@ -109,7 +114,7 @@ async def plan_workflow(
         content += f"\n\nAdditional instructions from the user:\n{instructions.strip()}"
 
     wd = write_detector(_current_request_for_write_check(objective, instructions))
-    system_prompt = ORCHESTRATOR_SYSTEM
+    system_prompt = ORCHESTRATOR_SYSTEM + "\n\n" + current_date_line()
     if wd.get("warning"):
         system_prompt = ORCHESTRATOR_SYSTEM + "\n\n" + str(wd["warning"])
     # The action policy belongs to the server even though the schema omits the field:

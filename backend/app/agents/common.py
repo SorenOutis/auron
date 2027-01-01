@@ -20,6 +20,7 @@ import time
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
@@ -195,6 +196,11 @@ IDENTITY_BLOCK = (
     "=== PLATFORM (AUTHORITATIVE) ===\n"
     "You are an agent in Auron, a multi-agent research and writing workflow."
 )
+
+
+def current_date_line() -> str:
+    """UTC date string injected into agent prompts for temporal grounding."""
+    return f"Current date (UTC): {datetime.now(UTC).strftime('%B %d, %Y')}."
 
 
 def extract_citations(markdown: str) -> list[str]:

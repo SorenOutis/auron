@@ -16,6 +16,7 @@ from app.agents.common import (
     IDENTITY_BLOCK,
     AgentResult,
     complete_structured,
+    current_date_line,
     wrap_sources,
 )
 from app.providers.base import Message
@@ -100,7 +101,7 @@ async def analyze(
     )
 
     messages: list[Message] = [
-        {"role": "system", "content": ANALYST_SYSTEM},
+        {"role": "system", "content": ANALYST_SYSTEM + "\n\n" + current_date_line()},
         {"role": "user", "content": content},
     ]
 

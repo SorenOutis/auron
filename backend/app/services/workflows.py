@@ -33,6 +33,7 @@ from app.db.models import (
     WorkflowStep,
 )
 from app.db.session import get_sessionmaker
+from app.providers.base import Message
 from app.providers.resolver import ProviderResolver
 from app.search import SearchError
 from app.search.base import SearchProvider
@@ -842,6 +843,55 @@ async def _run_objective(
     return (nl + nl).join(sections)
 
 
+async def _conversation_history(
+    session: AsyncSession, run: WorkflowRun, workflow: Workflow
+) -> list[Message]:
+    """Chronological alternating user/assistant messages for native multi-turn chat."""
+    request = (run.request_text or "").strip()
+    if not request:
+        return []
+
+    priors = [
+        prior
+        for prior in (
+            await session.execute(
+                select(WorkflowRun)
+                .where(
+                    WorkflowRun.workflow_id == workflow.id,
+                    WorkflowRun.run_number < run.run_number,
+                    WorkflowRun.final_output.is_not(None),
+                )
+                .order_by(WorkflowRun.run_number.asc())
+            )
+        )
+        .scalars()
+        .all()
+        if (prior.final_output or "").strip()
+    ]
+    if not priors:
+        return []
+
+    pairs: list[tuple[str, str]] = []
+    used_chars = 0
+    for index, prior in enumerate(reversed(priors)):
+        is_latest = index == 0
+        answer_limit = _MAX_PRIOR_ANSWER_CHARS if is_latest else _MAX_OLDER_ANSWER_CHARS
+        user_text = _clip(prior.request_text or workflow.objective, _MAX_PRIOR_REQUEST_CHARS)
+        assistant_text = _clip(prior.final_output or "", answer_limit)
+        size = len(user_text) + len(assistant_text)
+        if pairs and used_chars + size > _MAX_HISTORY_CHARS:
+            break
+        pairs.append((user_text, assistant_text))
+        used_chars += size
+
+    pairs.reverse()
+    messages: list[Message] = []
+    for user_text, assistant_text in pairs:
+        messages.append({"role": "user", "content": user_text})
+        messages.append({"role": "assistant", "content": assistant_text})
+    return messages
+
+
 async def _build_engine(
     session: AsyncSession,
     run: WorkflowRun,
@@ -885,6 +935,8 @@ async def _build_engine(
         run=run,
         workflow=workflow,
         objective=await _run_objective(session, run, workflow, mode=mode),
+        current_request=(run.request_text or "").strip() or workflow.objective,
+        history=await _conversation_history(session, run, workflow),
         budgets=budgets,
         resolver=build_resolver(primary, fallback, settings),
         search=search,

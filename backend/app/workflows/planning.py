@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any, TypedDict
 
@@ -41,6 +42,22 @@ def planned_nodes(plan: Plan) -> list[str]:
     if plan.include_review:
         nodes.append("review")
     return nodes
+
+
+_TRIVIAL_GREETING_RE = re.compile(
+    r"^(?:hi+|hello+|hey+|yo|hola|sup|good\s+(?:morning|afternoon|evening)|"
+    r"thanks|thank\s+you|thx|ok|okay|bye|goodbye)"
+    r"(?:\s+(?:there|auron|friend|team))?[!.,\s]*$",
+    re.I,
+)
+
+
+def is_trivial_greeting(text: str) -> bool:
+    """True for pure short greetings/pleasantries that never need planning or search."""
+    cleaned = text.strip()
+    if not cleaned or len(cleaned) > 40 or "?" in cleaned or "http" in cleaned.lower():
+        return False
+    return bool(_TRIVIAL_GREETING_RE.match(cleaned))
 
 
 def apply_run_mode(plan: Plan, mode: str, *, revision_limit: int) -> Plan:

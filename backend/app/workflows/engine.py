@@ -43,7 +43,7 @@ from app.db.models import (
     WorkflowSource,
     WorkflowStep,
 )
-from app.providers.base import ErrorClass, ProviderError
+from app.providers.base import ErrorClass, Message, ProviderError
 from app.providers.resolver import ProviderResolver
 from app.schemas.agent import (
     AnalysisOutput,
@@ -66,6 +66,7 @@ from app.workflows.planning import (  # noqa: F401
     GraphState,
     RunCancelled,
     apply_run_mode,
+    is_trivial_greeting,
     mask_plan,
     planned_nodes,
 )
@@ -112,6 +113,8 @@ class WorkflowEngine:
         run: WorkflowRun,
         workflow: Workflow,
         objective: str | None = None,
+        current_request: str | None = None,
+        history: list[Message] | None = None,
         budgets: Budgets,
         resolver: ProviderResolver,
         search: SearchProvider | None,
@@ -126,6 +129,8 @@ class WorkflowEngine:
         #: follow-up it includes the previous turn so the agents are not handed an
         #: orphaned sentence.
         self.objective = (objective or workflow.objective).strip() or workflow.objective
+        self.current_request = (current_request or "").strip() or None
+        self.history: list[Message] = list(history or [])
         self.budgets = budgets
         self.resolver = resolver
         self.search = search
@@ -510,8 +515,11 @@ class WorkflowEngine:
                 "max_revision_rounds": self.budgets.max_revision_rounds,
             },
         )
-        if self.mode == "chat":
-            plan = chat_plan(self.objective)
+        active_prompt = self.current_request or self.objective
+        if self.mode == "chat" or (
+            self.mode == "auto" and is_trivial_greeting(active_prompt)
+        ):
+            plan = chat_plan(active_prompt)
             result = AgentResult(output=plan)
         else:
             try:
@@ -720,6 +728,8 @@ class WorkflowEngine:
                     revision_notes=revision_notes,
                     analysis_output=analysis_output,
                     direct_chat=direct_chat,
+                    history=self.history,
+                    current_request=self.current_request,
                 ),
             )
         except Exception as exc:

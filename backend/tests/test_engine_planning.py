@@ -128,3 +128,105 @@ def test_extract_json_object_handles_trailing_brace_and_single_quotes():
     assert extract_json_object(
         "{'include_research': false, 'notes': 'chat only'}{"
     ) == {"include_research": False, "notes": "chat only"}
+
+
+def test_is_trivial_greeting():
+    from app.workflows.planning import is_trivial_greeting
+
+    assert is_trivial_greeting("hello") is True
+    assert is_trivial_greeting("Hi Auron!") is True
+    assert is_trivial_greeting("thanks!") is True
+    assert is_trivial_greeting("good morning") is True
+    assert is_trivial_greeting("hello, compare Postgres and SQLite") is False
+    assert is_trivial_greeting("what is hello?") is False
+    assert is_trivial_greeting("https://example.com") is False
+
+
+async def test_writer_direct_chat_passes_native_history_and_current_date():
+    from app.agents import writer
+    from app.providers.fake import FakeProvider
+    from app.providers.resolver import ProviderResolver
+    from app.schemas.agent import ResearchOutput
+
+    provider = FakeProvider(responses=["You asked about Python CLIs!"])
+    resolver = ProviderResolver(primary=provider, max_retries=0)
+    history = [
+        {"role": "user", "content": "I am building a Python CLI."},
+        {"role": "assistant", "content": "Cool! Consider Typer or Click."},
+    ]
+    result = await writer.write_draft(
+        resolver,
+        objective="ignored composed objective",
+        current_request="What am I building?",
+        history=history,
+        instructions=None,
+        plan=chat_plan("What am I building?"),
+        research_output=ResearchOutput(summary="", findings=[]),
+        sources=[],
+        max_tokens=512,
+        direct_chat=True,
+    )
+    assert result.output.markdown == "You asked about Python CLIs!"
+    sent = provider.calls[0]["messages"]
+    assert sent[0]["role"] == "system"
+    assert "Current date (UTC):" in sent[0]["content"]
+    assert sent[1] == {"role": "user", "content": "I am building a Python CLI."}
+    assert sent[2] == {"role": "assistant", "content": "Cool! Consider Typer or Click."}
+    assert sent[3] == {"role": "user", "content": "What am I building?"}
+
+
+async def test_researcher_uses_planned_search_queries_and_deduplicates():
+    import json
+
+    from app.agents import researcher
+    from app.providers.fake import FakeProvider
+    from app.providers.resolver import ProviderResolver
+    from app.search.base import SearchResult
+
+    class StubSearch:
+        def __init__(self) -> None:
+            self.queries: list[str] = []
+
+        async def search(self, query: str, *, limit: int = 5) -> list[SearchResult]:
+            self.queries.append(query)
+            return [
+                SearchResult(
+                    source_id="",
+                    title=f"Result for {query}",
+                    url="https://example.com/shared",
+                    content="Shared fact.",
+                ),
+                SearchResult(
+                    source_id="",
+                    title=f"Unique {query}",
+                    url=f"https://example.com/{len(self.queries)}",
+                    content="Unique fact.",
+                ),
+            ]
+
+    stub = StubSearch()
+    payload = json.dumps(
+        {
+            "summary": "Found facts.",
+            "findings": [
+                {"claim": "Shared fact.", "source_ids": ["S1"], "confidence": "high"}
+            ],
+            "warnings": [],
+            "status": "completed",
+        }
+    )
+    resolver = ProviderResolver(primary=FakeProvider(responses=[payload]), max_retries=0)
+    plan = Plan(
+        include_research=True,
+        search_queries=["postgres multi-tenant saas", "sqlite multi-tenant saas"],
+    )
+    result = await researcher.research(
+        resolver,
+        stub,
+        objective="Compare Postgres and SQLite",
+        plan=plan,
+        max_sources=5,
+        max_tokens=512,
+    )
+    assert stub.queries == ["postgres multi-tenant saas", "sqlite multi-tenant saas"]
+    assert [s.source_id for s in result.sources] == ["S1", "S2", "S3"]

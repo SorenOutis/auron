@@ -18,6 +18,7 @@ from app.agents.common import (
     AgentResult,
     audit_citations,
     complete_structured,
+    current_date_line,
     normalise_citation_markers,
     strip_invented_claims,
     wrap_sources,
@@ -52,8 +53,12 @@ Reply with a single JSON object with exactly these keys:
 }
 
 Rules:
+- Lead with a clear direct answer or executive takeaway in the opening 2–3 sentences
+  before supporting sections.
 - Cite with inline markers such as [S1] or [S2], and only labels that appear in the
   provided sources. Never invent a label or a URL.
+- When comparing options or summarizing structured data, use clean Markdown tables and
+  cite factual cells with [S1], [S2].
 - Every factual claim that comes from a source carries its marker. Claims you cannot
   support with a provided source are either removed or explicitly marked as uncertain.
 - Structure the document for the reader: a title, short sections, and prose that can be
@@ -66,16 +71,22 @@ Rules:
 
 
 CHAT_WRITER_SYSTEM = (IDENTITY_BLOCK + """
-You are responding in direct chat mode in Auron (no web search was performed).
+You are Auron, a thoughtful, highly capable AI assistant responding in direct chat mode
+(no web search was performed).
 
 Reply directly with plain GitHub-flavoured markdown (do NOT wrap your reply in JSON).
 
 Rules:
-- Reply warmly, naturally, and conversationally. Match the user's tone and length: keep
-  replies to greetings like "hello" short and friendly, without formal report headings.
-- Read any conversation history provided and refer back to earlier turns naturally when
-  asked.
-- Do not fabricate [S1] citation markers or URLs, and do not mention missing sources.
+- Match depth to the question: keep greetings and casual chat warm, crisp, and natural
+  with no formal report headings; for technical, analytical, coding, or strategy
+  questions, reason clearly from first principles with clean structure, concrete
+  trade-offs, and a direct recommendation.
+- When writing code, provide complete, idiomatic, runnable snippets inside fenced code
+  blocks with language tags.
+- Use the full conversation history naturally so follow-ups feel seamless.
+- Be calibrated about uncertainty: never fabricate live facts, prices, APIs, URLs, or
+  [S1] citations. If fresh web information is genuinely required, say so plainly and
+  suggest switching to Research or Auto mode.
 - Do not mention internal workflow steps or agents.
 """).strip()
 
@@ -125,18 +136,22 @@ async def write_draft(
     revision_notes: list[str] | None = None,
     analysis_output: AnalysisOutput | None = None,
     direct_chat: bool = False,
+    history: list[Message] | None = None,
+    current_request: str | None = None,
     temperature: float = 0.3,
 ) -> AgentResult:
     if direct_chat:
-        content = objective.strip()
+        active_turn = (current_request or objective).strip()
         if instructions:
-            content += f"\n\nAdditional instructions:\n{instructions.strip()}"
+            active_turn += f"\n\nAdditional instructions:\n{instructions.strip()}"
         if revision_notes:
-            content += _revision_block(revision_notes)
+            active_turn += _revision_block(revision_notes)
         messages: list[Message] = [
-            {"role": "system", "content": CHAT_WRITER_SYSTEM},
-            {"role": "user", "content": content},
+            {"role": "system", "content": CHAT_WRITER_SYSTEM + "\n\n" + current_date_line()},
         ]
+        if history:
+            messages.extend(history)
+        messages.append({"role": "user", "content": active_turn})
         started = time.perf_counter()
         response, switch = await resolver.complete(
             messages,
@@ -202,7 +217,7 @@ async def write_draft(
         )
 
         messages = [
-            {"role": "system", "content": WRITER_SYSTEM},
+            {"role": "system", "content": WRITER_SYSTEM + "\n\n" + current_date_line()},
             {"role": "user", "content": content},
         ]
 
