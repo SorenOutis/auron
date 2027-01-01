@@ -1,98 +1,20 @@
 import { useId, useState } from 'react'
 
-import { AgentActivity } from '../AgentActivity'
 import type { RunStatus, WorkflowStep } from '../../lib/api'
 import { progressOf } from '../../lib/progress'
+import { safeExternalUrl } from '../../lib/sources'
 import { isActiveStatus } from '../../lib/status'
-import type { TimelineItem } from '../../lib/timeline'
+import type { Status, TimelineChild, TimelineItem } from '../../lib/timeline'
 import { formatElapsed } from '../../lib/timeline'
 import { useElapsed } from '../../lib/useElapsed'
 
-const NODE_LABELS: Record<string, string> = {
-  orchestrator: 'Plan',
-  research: 'Research',
-  analysis: 'Analysis',
-  writer: 'Write',
-  fact_check: 'Fact check',
-  review: 'Review',
-}
-
-function StatusBadge({
-  working,
-  waiting,
-  failed,
-}: {
-  working: boolean
-  waiting: boolean
-  failed: boolean
-}) {
-  if (working) {
-    return (
-      <span
-        aria-hidden="true"
-        className="flex size-5 shrink-0 items-center justify-center rounded-md bg-ember-tint text-ember"
-      >
-        <span className="size-1.5 rounded-full bg-ember marker-live" />
-      </span>
-    )
-  }
-  if (waiting) {
-    return (
-      <span
-        aria-hidden="true"
-        className="flex size-5 shrink-0 items-center justify-center rounded-md bg-ochre/12 text-ochre"
-      >
-        <svg viewBox="0 0 12 12" className="size-2.5" fill="currentColor">
-          <rect x="2.75" y="2.25" width="2.2" height="7.5" rx="0.8" />
-          <rect x="7.05" y="2.25" width="2.2" height="7.5" rx="0.8" />
-        </svg>
-      </span>
-    )
-  }
-  if (failed) {
-    return (
-      <span
-        aria-hidden="true"
-        className="flex size-5 shrink-0 items-center justify-center rounded-md bg-rust/12 text-rust"
-      >
-        <svg
-          viewBox="0 0 12 12"
-          className="size-2.5"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-        >
-          <path d="M3 3l6 6M9 3 3 9" />
-        </svg>
-      </span>
-    )
-  }
-  return (
-    <span
-      aria-hidden="true"
-      className="flex size-5 shrink-0 items-center justify-center rounded-md bg-moss/12 text-moss"
-    >
-      <svg
-        viewBox="0 0 12 12"
-        className="size-2.5"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        <path d="M2.5 6.2 4.8 8.5 9.5 3.5" />
-      </svg>
-    </span>
-  )
-}
-
-function Caret({ open }: { open: boolean }) {
+function Chevron({ open }: { open: boolean }) {
   return (
     <svg
-      viewBox="0 0 12 12"
-      className={`size-2.5 transition-transform duration-150 ${open ? 'rotate-90' : ''}`}
+      viewBox="0 0 14 14"
+      className={`size-3 shrink-0 text-ink-500 transition-transform duration-150 ${
+        open ? 'rotate-0' : '-rotate-90'
+      }`}
       fill="none"
       stroke="currentColor"
       strokeWidth="1.7"
@@ -100,29 +22,191 @@ function Caret({ open }: { open: boolean }) {
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      <path d="m4 2.5 4 3.5-4 3.5" />
+      <path d="m3.5 5.25 3.5 3.5 3.5-3.5" />
     </svg>
   )
 }
 
-function stageState(node: string, steps: WorkflowStep[]): 'done' | 'running' | 'failed' | 'pending' {
-  const matches = steps.filter(
-    (s) => s.step_key === node || s.step_key.startsWith(`${node}.`),
+function StepIcon({ node, status }: { node: string; status: Status }) {
+  const tone =
+    status === 'running'
+      ? 'text-ember'
+      : status === 'failed'
+        ? 'text-rust'
+        : 'text-ink-500'
+  const common = {
+    className: `size-[15px] shrink-0 ${tone}`,
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.45,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    'aria-hidden': true,
+  }
+
+  if (node === 'research') {
+    return (
+      <svg viewBox="0 0 16 16" {...common}>
+        <circle cx="7" cy="7" r="4.25" />
+        <path d="m10.25 10.25 3.25 3.25" />
+      </svg>
+    )
+  }
+  if (node === 'analysis') {
+    return (
+      <svg viewBox="0 0 16 16" {...common}>
+        <path d="M8 2.25 13.75 5.5 8 8.75 2.25 5.5 8 2.25Z" />
+        <path d="m2.25 8.5 5.75 3.25 5.75-3.25" />
+      </svg>
+    )
+  }
+  if (node === 'fact_check') {
+    return (
+      <svg viewBox="0 0 16 16" {...common}>
+        <path d="M8 2 13 3.9v3.7c0 3.1-2 5.2-5 6.4-3-1.2-5-3.3-5-6.4V3.9L8 2Z" />
+        <path d="m5.8 8 1.5 1.5 2.9-3" />
+      </svg>
+    )
+  }
+  if (node === 'review') {
+    return (
+      <svg viewBox="0 0 16 16" {...common}>
+        <path d="M3 8.2 6.2 11.4 13 4.6" />
+      </svg>
+    )
+  }
+  if (node === 'writer' || node === 'run') {
+    return (
+      <svg viewBox="0 0 16 16" {...common}>
+        <path d="M8 2.2 9.45 6.55 13.8 8 9.45 9.45 8 13.8 6.55 9.45 2.2 8l4.35-1.45L8 2.2Z" />
+      </svg>
+    )
+  }
+  // orchestrator / plan / default
+  return (
+    <svg viewBox="0 0 16 16" {...common}>
+      <circle cx="4.5" cy="4.5" r="1.5" />
+      <circle cx="11.5" cy="8" r="1.5" />
+      <circle cx="4.5" cy="11.5" r="1.5" />
+      <path d="M6 4.5h2.25A1.75 1.75 0 0 1 10 6.25V8M6 11.5h2.25A1.75 1.75 0 0 0 10 9.75V8" />
+    </svg>
   )
-  if (matches.length === 0) return 'pending'
-  const latest = matches[matches.length - 1]
-  if (latest.status === 'running' || latest.status === 'queued') return 'running'
-  if (latest.status === 'failed' || latest.status === 'cancelled') return 'failed'
-  if (latest.status === 'completed' || latest.status === 'completed_with_findings') return 'done'
-  return 'pending'
+}
+
+function domainOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '')
+  } catch {
+    return url
+  }
+}
+
+function InlinePill({
+  dot,
+  label,
+  meta,
+}: {
+  dot: string
+  label: string
+  meta?: string | null
+}) {
+  return (
+    <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-hairline bg-surface px-2.5 py-0.5 text-[11.5px] leading-5 shadow-[0_1px_1px_rgba(0,0,0,0.03)]">
+      <span className={`size-1.5 shrink-0 rounded-full ${dot}`} aria-hidden="true" />
+      <span className="truncate font-medium text-ink-200">{label}</span>
+      {meta !== undefined && meta !== null && meta !== '' && (
+        <span className="shrink-0 truncate text-ink-500">{meta}</span>
+      )}
+    </span>
+  )
+}
+
+function ThinkingChild({ child }: { child: TimelineChild }) {
+  if (child.kind === 'plan') {
+    return (
+      <div className="flex flex-wrap gap-1.5">
+        {child.nodes.map((node) => (
+          <InlinePill key={node} dot="bg-ember" label={node.replace(/_/g, ' ')} />
+        ))}
+      </div>
+    )
+  }
+
+  if (child.kind === 'search') {
+    return (
+      <InlinePill
+        dot="bg-ember"
+        label={child.query}
+        meta={`${child.results} result${child.results === 1 ? '' : 's'}`}
+      />
+    )
+  }
+
+  if (child.kind === 'sources') {
+    return (
+      <div className="flex flex-wrap gap-1.5">
+        {child.sources.map((source) => {
+          const href = safeExternalUrl(source.url)
+          const content = (
+            <>
+              <span className="size-1.5 shrink-0 rounded-full bg-moss" aria-hidden="true" />
+              <span className="font-mono text-[10.5px] text-ink-500">{source.source_id}</span>
+              <span className="max-w-[200px] truncate font-medium text-ink-200">
+                {domainOf(source.url)}
+              </span>
+            </>
+          )
+          return href !== null ? (
+            <a
+              key={source.source_id}
+              href={href}
+              target="_blank"
+              rel="noreferrer"
+              title={source.title}
+              className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-surface px-2.5 py-0.5 text-[11.5px] leading-5 transition-colors hover:border-hairline-strong hover:bg-surface-hover"
+            >
+              {content}
+            </a>
+          ) : (
+            <span
+              key={source.source_id}
+              title={source.title}
+              className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-surface px-2.5 py-0.5 text-[11.5px] leading-5"
+            >
+              {content}
+            </span>
+          )
+        })}
+      </div>
+    )
+  }
+
+  if (child.kind === 'count') {
+    return <InlinePill dot="bg-ink-500" label={child.label} meta={child.meta} />
+  }
+
+  if (child.kind === 'verdict') {
+    return (
+      <InlinePill
+        dot={child.verdict === 'approve' ? 'bg-moss' : child.verdict === 'reject' ? 'bg-rust' : 'bg-ochre'}
+        label={child.verdict}
+        meta={child.notes > 0 ? `${child.notes} note${child.notes === 1 ? '' : 's'}` : null}
+      />
+    )
+  }
+
+  return (
+    <span className="text-[11.5px] text-ink-500">
+      {child.text}
+    </span>
+  )
 }
 
 /**
- * The run's thinking, shown as a calm Apple HIG × Linear disclosure card.
+ * Minimal borderless thinking disclosure matching the quiet icon-rail + inline-pill pattern.
  *
- * Stays open while the engine is working and folds into a receipt ("Thought for 4m 12s")
- * once the run finishes — unless the reader opened it by hand, in which case it stays
- * where they put it.
+ * Stays open while the engine is working and folds into a calm receipt ("Thought for 6s")
+ * once the run finishes — unless the reader toggled it by hand.
  */
 export function ThinkingPanel({
   timeline,
@@ -147,7 +231,6 @@ export function ThinkingPanel({
   const progress = progressOf(planned, steps, status)
   const working = isActiveStatus(status) && status !== 'awaiting_approval'
   const waiting = status === 'awaiting_approval'
-  const failed = status === 'failed' || status === 'cancelled' || progress.failed
   const elapsed = useElapsed(startedAt, working ? null : completedAt, working)
   const open = manualOpen ?? working
 
@@ -170,41 +253,30 @@ export function ThinkingPanel({
   if (working && elapsed !== null) meta.push(formatElapsed(elapsed))
   if (tokens > 0) meta.push(`${tokens.toLocaleString()} tokens`)
 
-  const containerTone = working
-    ? 'border-ember/25 bg-surface shadow-card'
-    : waiting
-      ? 'border-ochre/30 bg-surface shadow-card'
-      : 'border-hairline bg-surface-subtle'
-
   return (
-    <section
-      className={`mt-3 overflow-hidden rounded-card border transition-colors duration-200 ${containerTone}`}
-    >
+    <section className="mt-2.5">
       <button
         type="button"
         aria-expanded={open}
         aria-controls={bodyId}
         onClick={() => setManualOpen(!open)}
-        className="group/title flex w-full cursor-pointer items-center gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-surface-hover/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ember/40"
+        className="group inline-flex max-w-full cursor-pointer items-center gap-2 rounded-md py-1 text-left transition-colors hover:text-bone focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ember/40"
       >
-        <StatusBadge working={working} waiting={waiting} failed={failed} />
+        <Chevron open={open} />
         <span
           className={
             working
-              ? 'think-shimmer text-[12.5px] font-medium'
-              : 'text-[12.5px] font-medium text-ink-200'
+              ? 'think-shimmer text-[13px] font-medium'
+              : 'text-[13px] font-medium text-ink-500 group-hover:text-ink-300'
           }
         >
           {label}
         </span>
         {meta.length > 0 && (
-          <span className="ml-auto truncate font-mono text-[10.5px] tabular-nums text-ink-500">
+          <span className="truncate font-mono text-[10.5px] tabular-nums text-ink-600">
             {meta.join(' · ')}
           </span>
         )}
-        <span className={`shrink-0 text-ink-600 ${meta.length === 0 ? 'ml-auto' : ''}`}>
-          <Caret open={open} />
-        </span>
       </button>
 
       {(working || waiting) && (
@@ -221,7 +293,7 @@ export function ThinkingPanel({
                 ? 'parked, waiting for your decision'
                 : 'planning has not finished'
           }
-          className="h-0.5 w-full overflow-hidden bg-badge"
+          className="mt-1.5 h-[2px] w-full max-w-[240px] overflow-hidden rounded-full bg-badge"
         >
           {progress.total > 0 ? (
             <div
@@ -237,44 +309,55 @@ export function ThinkingPanel({
       )}
 
       {open && (
-        <div id={bodyId} className="border-t border-hairline px-3.5 pb-3.5 pt-2.5">
-          {planned.length > 0 && (
-            <ol
-              aria-label="Planned stages"
-              className="mb-3 flex flex-wrap items-center gap-1.5 border-b border-hairline pb-2.5"
-            >
-              {planned.map((node) => {
-                const state = stageState(node, steps)
-                const chipTone =
-                  state === 'done'
-                    ? 'border-moss/25 bg-moss/[0.06] text-moss'
-                    : state === 'running'
-                      ? 'border-ember/35 bg-ember-tint text-ember-soft'
-                      : state === 'failed'
-                        ? 'border-rust/30 bg-rust/[0.08] text-rust'
-                        : 'border-hairline bg-surface-subtle text-ink-500'
-                const dotTone =
-                  state === 'done'
-                    ? 'bg-moss'
-                    : state === 'running'
-                      ? 'bg-ember marker-live'
-                      : state === 'failed'
-                        ? 'bg-rust'
-                        : 'bg-ink-600'
-                return (
-                  <li
-                    key={node}
-                    className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[10.5px] font-medium ${chipTone}`}
+        <ol id={bodyId} className="mt-2.5 space-y-2.5">
+          {timeline.map((item, idx) => {
+            const isLast = idx === timeline.length - 1
+            const hasDetails =
+              item.children.length > 0 || (item.detail !== null && item.detail !== '')
+            const titleTone =
+              item.status === 'failed'
+                ? 'text-rust'
+                : item.status === 'running'
+                  ? 'text-bone'
+                  : 'text-ink-400'
+
+            return (
+              <li key={item.key} className="relative">
+                <div className="flex items-center gap-2.5">
+                  <StepIcon node={item.node ?? ''} status={item.status} />
+                  <span className={`text-[13px] leading-snug ${titleTone}`}>{item.title}</span>
+                  {item.status === 'running' && (
+                    <span
+                      className="size-1.5 rounded-full bg-ember marker-live"
+                      aria-hidden="true"
+                    />
+                  )}
+                </div>
+
+                {(hasDetails || !isLast) && (
+                  <div
+                    className={`ml-[7px] border-l border-hairline pl-5 ${
+                      hasDetails ? 'mt-1.5 space-y-1.5 pb-1' : 'h-2.5'
+                    }`}
                   >
-                    <span className={`size-1.5 rounded-full ${dotTone}`} aria-hidden="true" />
-                    <span>{NODE_LABELS[node] ?? node}</span>
-                  </li>
-                )
-              })}
-            </ol>
-          )}
-          <AgentActivity items={timeline} live={working} heading={false} />
-        </div>
+                    {item.detail !== null && item.detail !== '' && (
+                      <p
+                        className={`text-[11.5px] leading-relaxed ${
+                          item.status === 'failed' ? 'text-rust' : 'text-ink-500'
+                        }`}
+                      >
+                        {item.detail}
+                      </p>
+                    )}
+                    {item.children.map((child, childIndex) => (
+                      <ThinkingChild key={childIndex} child={child} />
+                    ))}
+                  </div>
+                )}
+              </li>
+            )
+          })}
+        </ol>
       )}
     </section>
   )
