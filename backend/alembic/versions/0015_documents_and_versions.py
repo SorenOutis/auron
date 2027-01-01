@@ -30,7 +30,12 @@ def upgrade() -> None:
         sa.Column("storage_key", sa.String(length=255), nullable=True),
         sa.Column("content_sha256", sa.String(length=64), nullable=True),
         sa.Column("byte_size", sa.Integer(), server_default=sa.text("0"), nullable=False),
-        sa.Column("status", sa.String(length=20), server_default=sa.text("'ready'"), nullable=False),
+        sa.Column(
+            "status",
+            sa.String(length=20),
+            server_default=sa.text("'ready'"),
+            nullable=False,
+        ),
         sa.Column("extraction_warning", sa.Text(), nullable=True),
         sa.Column("current_content", sa.Text(), nullable=True),
         sa.Column(

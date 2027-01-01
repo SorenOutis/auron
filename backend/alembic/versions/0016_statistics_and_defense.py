@@ -50,7 +50,12 @@ def upgrade() -> None:
         sa.Column("project_id", sa.Uuid(), nullable=False),
         sa.Column("user_id", sa.Uuid(), nullable=False),
         sa.Column("document_id", sa.Uuid(), nullable=True),
-        sa.Column("status", sa.String(length=20), server_default=sa.text("'active'"), nullable=False),
+        sa.Column(
+            "status",
+            sa.String(length=20),
+            server_default=sa.text("'active'"),
+            nullable=False,
+        ),
         sa.Column("questions_json", sa.JSON(), server_default=sa.text("'[]'"), nullable=False),
         sa.Column("answers_json", sa.JSON(), server_default=sa.text("'[]'"), nullable=False),
         sa.Column("summary_json", sa.JSON(), nullable=True),
