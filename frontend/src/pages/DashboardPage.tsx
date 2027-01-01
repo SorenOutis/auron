@@ -349,11 +349,13 @@ export function DashboardPage({
     }
   }
 
-  const send = async () => {
-    const message = prompt.trim()
+  const sendMessage = async (rawMessage: string, targetMode: RunMode = mode) => {
+    const message = rawMessage.trim()
     if (message === '' || sending) return
     setSending(true)
     setSendError(null)
+    pinnedToBottom.current = true
+    setShowJumpToLatest(false)
     setPendingPrompt(message)
     setPrompt('')
     try {
@@ -361,7 +363,7 @@ export function DashboardPage({
         // A conversation is a workflow. A follow-up adds the next run to it, so the
         // earlier answer, sources and record stay in one thread instead of becoming a
         // second conversation in the sidebar.
-        const started = await monitor.startRun(message, mode, selectedSkill?.slug)
+        const started = await monitor.startRun(message, targetMode, selectedSkill?.slug)
         setPendingPrompt(null)
         if (!started) setPrompt(message)
         return
@@ -370,7 +372,7 @@ export function DashboardPage({
         title: deriveTitle(message),
         ...(message.length >= 10 ? { objective: message } : {}),
       })
-      pendingStartMode.current = mode
+      pendingStartMode.current = targetMode
       pendingStartSkill.current = selectedSkill?.slug
       setPendingStartId(workflow.id)
       onStartConversation(workflow)
@@ -383,6 +385,8 @@ export function DashboardPage({
       setSending(false)
     }
   }
+
+  const send = () => sendMessage(prompt, mode)
 
   const provider = providers?.find((item) => item.is_default) ?? providers?.[0]
   const conversationTitle =
@@ -483,8 +487,13 @@ export function DashboardPage({
               <Welcome
                 provider={provider}
                 providersLoaded={providers !== null}
-                onPick={(suggestion) => {
+                onPick={(suggestion, suggestedMode, skillSlug) => {
                   setPrompt(suggestion)
+                  if (suggestedMode !== undefined) setMode(suggestedMode)
+                  if (skillSlug !== undefined) {
+                    const found = skills.find((s) => s.slug === skillSlug && s.is_enabled)
+                    if (found !== undefined) setSelectedSkill(found)
+                  }
                   setSendError(null)
                 }}
                 onManageProviders={onManageProviders}
@@ -555,6 +564,10 @@ export function DashboardPage({
                           onGenerateArtifact={(format) => void generateArtifact(format)}
                           onPreviewArtifact={(artifact) => setPreview({ kind: 'artifact', artifact })}
                           onOpenCanvas={(artifact) => setPreview({ kind: 'canvas', artifact })}
+                          onFollowUp={(nextPrompt, nextMode) => {
+                            if (nextMode !== undefined) setMode(nextMode)
+                            void sendMessage(nextPrompt, nextMode ?? mode)
+                          }}
                         />
                       ) : monitor.run === null && newest ? (
                         <ThinkingTurn />

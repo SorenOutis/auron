@@ -1,5 +1,5 @@
 import { AuronMark } from '../AuronMark'
-import type { ProviderConfig } from '../../lib/api'
+import type { ProviderConfig, RunMode } from '../../lib/api'
 
 type SuggestionKind = 'research' | 'draft' | 'verify' | 'compare'
 
@@ -7,30 +7,40 @@ const SUGGESTIONS: {
   kind: SuggestionKind
   title: string
   prompt: string
+  mode: RunMode
+  skillSlug?: string
 }[] = [
   {
     kind: 'research',
     title: 'Explain a question',
     prompt:
       "Explain nitrate levels in Riverdale's water supply and what drives them. Cite the sources you use.",
+    mode: 'research',
+    skillSlug: 'executive-briefing',
   },
   {
     kind: 'draft',
     title: 'Write a briefing',
     prompt:
       'Draft a one-page briefing on how small teams should evaluate an AI model before adopting it.',
+    mode: 'research',
+    skillSlug: 'executive-briefing',
   },
   {
     kind: 'verify',
     title: 'Check a claim',
     prompt:
       'Find sources that support or contradict the claim that remote work raises productivity for software teams.',
+    mode: 'deep',
+    skillSlug: 'claim-verification',
   },
   {
     kind: 'compare',
     title: 'Compare options',
     prompt:
       'Compare Postgres and SQLite for a small multi-tenant SaaS, and recommend one with evidence.',
+    mode: 'research',
+    skillSlug: 'tech-comparison',
   },
 ]
 
@@ -84,7 +94,7 @@ export function Welcome({
 }: {
   provider: ProviderConfig | undefined
   providersLoaded: boolean
-  onPick: (prompt: string) => void
+  onPick: (prompt: string, mode?: RunMode, skillSlug?: string) => void
   onManageProviders: () => void
 }) {
   const providerFailed = provider !== undefined && provider.last_test_ok === false
@@ -148,7 +158,7 @@ export function Welcome({
           <button
             key={suggestion.title}
             type="button"
-            onClick={() => onPick(suggestion.prompt)}
+            onClick={() => onPick(suggestion.prompt, suggestion.mode, suggestion.skillSlug)}
             className="group flex w-full min-w-0 cursor-pointer items-start gap-3 overflow-hidden rounded-card border border-hairline bg-surface px-4 py-3.5 text-left shadow-card transition-[border-color,background-color,transform,box-shadow] duration-150 hover:-translate-y-px hover:border-hairline-strong hover:bg-surface-hover"
           >
             <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-badge text-ember-soft transition-colors group-hover:bg-ember-tint">

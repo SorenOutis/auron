@@ -7,9 +7,11 @@ import { SourceList } from '../sources/SourceList'
 import { ThinkingPanel } from './ThinkingPanel'
 import { extractChatArtifact } from '../../lib/chatArtifacts'
 import type { ChatArtifact } from '../../lib/chatArtifacts'
+import { suggestFollowUps } from '../../lib/followUps'
 import type {
   ApprovalDecision,
   RunDetail,
+  RunMode,
   WorkflowDetail,
   WorkflowSource,
 } from '../../lib/api'
@@ -76,6 +78,7 @@ export function AssistantTurn({
   onGenerateArtifact,
   onPreviewArtifact,
   onOpenCanvas,
+  onFollowUp,
   isCurrent = true,
 }: {
   workflow: WorkflowDetail
@@ -100,6 +103,7 @@ export function AssistantTurn({
   onGenerateArtifact: (format: ArtifactFormat) => void
   onPreviewArtifact: (artifact: Artifact) => void
   onOpenCanvas?: (artifact: ChatArtifact) => void
+  onFollowUp?: (prompt: string, mode?: RunMode) => void
   /** False for an earlier turn in the conversation: it can be read, not operated on. */
   isCurrent?: boolean
 }) {
@@ -118,6 +122,10 @@ export function AssistantTurn({
     run.final_output !== null && onOpenCanvas !== undefined
       ? extractChatArtifact(run.final_output, workflow.title)
       : null
+  const followUps =
+    isCurrent && !active && !run.awaiting_approval && onFollowUp !== undefined
+      ? suggestFollowUps(run, workflow.title)
+      : []
 
   const decide = async (decision: ApprovalDecision) => {
     await onDecision(decision, note.trim(), run.draft_hash ?? null)
@@ -437,6 +445,32 @@ export function AssistantTurn({
             </span>
           )}
         </div>
+
+        {followUps.length > 0 && onFollowUp !== undefined && (
+          <div className="mt-4" aria-label="Follow-up suggestions">
+            <p className="mb-2 text-[11px] font-medium text-ink-500">Follow up</p>
+            <div className="flex flex-wrap gap-2">
+              {followUps.map((suggestion) => (
+                <button
+                  key={suggestion.label}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onFollowUp(suggestion.prompt, suggestion.mode)}
+                  title={suggestion.prompt}
+                  className="group inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-hairline bg-surface-subtle px-3 py-1.5 text-left text-[12px] text-ink-300 transition-[border-color,background-color,color] duration-150 hover:border-hairline-strong hover:bg-surface-hover hover:text-bone disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <span>{suggestion.label}</span>
+                  <span
+                    aria-hidden="true"
+                    className="text-[11px] text-ink-600 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-bone"
+                  >
+                    →
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </article>
   )
