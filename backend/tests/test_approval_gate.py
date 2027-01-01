@@ -16,6 +16,7 @@ def test_research_vocabulary_does_not_trigger_approval():
         "Review the editorial guidelines for the report.",
         "How many senders used the service?",
         "Summarise the latest research on consent.",
+        "What was the very first message I sent you?",
     ):
         assert write_detector(prompt)["is_write"] is False, prompt
 
@@ -66,3 +67,38 @@ async def test_detector_forces_approval_even_when_the_planner_declines():
 
     assert result.output.require_approval is True
     assert any("write-intent detector" in warning for warning in result.warnings)
+
+
+async def test_follow_up_write_detector_ignores_earlier_turns():
+    plan = {
+        "objective_restated": "Recall earlier turns.",
+        "include_research": False,
+        "include_analysis": False,
+        "include_fact_check": False,
+        "include_review": False,
+        "require_approval": False,
+        "output_format": "markdown",
+        "max_revision_rounds": 0,
+        "notes": "Benign conversational follow-up.",
+    }
+    resolver = ProviderResolver(
+        primary=FakeProvider(responses=[json.dumps(plan)]), max_retries=0
+    )
+    objective = (
+        "This is a follow-up in an ongoing conversation.\n\n"
+        "Turn 1 — User:\nPublish and update the docs.\n\n"
+        "Turn 1 — Assistant:\nI saved and updated your notes.\n\n"
+        "Follow-up request:\nWhat was the first thing I asked?\n\n"
+        "If web research is needed for this follow-up, retrieve fresh web sources."
+    )
+
+    result = await plan_workflow(
+        resolver,
+        objective=objective,
+        instructions=None,
+        revision_round_limit=2,
+        max_tokens=100,
+    )
+
+    assert result.output.require_approval is False
+    assert not any("write-intent detector" in warning for warning in result.warnings)

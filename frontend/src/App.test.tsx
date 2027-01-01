@@ -329,8 +329,17 @@ describe('DashboardPage', () => {
 
     // Only the newest turn offers to run again or take the answer with you; the earlier
     // turns are history, not a second live run.
-    expect(screen.getAllByRole('button', { name: /Run again/ })).toHaveLength(1)
+    const runAgain = screen.getByRole('button', { name: /Run again/ })
     expect(screen.getAllByText('Take this answer with you?')).toHaveLength(1)
+
+    // Retrying a follow-up re-sends that turn's request_text rather than Turn 1.
+    mockedApi.startRun.mockResolvedValue({
+      run: { ...RUN_SUMMARY, id: 'r3', run_number: 3, request_text: 'What about bufferbloat?' },
+      created: true,
+    })
+    fireEvent.click(runAgain)
+    await waitFor(() => expect(mockedApi.startRun).toHaveBeenCalledTimes(1))
+    expect(mockedApi.startRun.mock.calls[0][2]).toBe('What about bufferbloat?')
   })
 
   it('says so when an earlier turn cannot be loaded', async () => {

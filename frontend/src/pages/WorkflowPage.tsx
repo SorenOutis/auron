@@ -291,7 +291,7 @@ export function WorkflowPage({
             {run?.awaiting_approval !== true && (
               <button
                 type="button"
-                onClick={() => void startRun()}
+                onClick={() => void startRun(run?.request_text ?? undefined)}
                 disabled={busy || active}
                 className="btn btn-primary"
               >

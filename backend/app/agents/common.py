@@ -348,7 +348,7 @@ def _switch_reason(switch: ProviderSwitch | None) -> str | None:
 _WRITE_WORDS = (
     "save", "saves", "saved", "saving",
     "publish", "publishes", "published", "publishing",
-    "send", "sends", "sending", "sent",
+    "send", "sends", "sending",
     "submit", "submits", "submitted", "submitting",
     "post", "posts", "posted", "posting",
     "email", "emails", "emailed", "emailing",

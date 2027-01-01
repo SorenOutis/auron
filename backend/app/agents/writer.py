@@ -8,9 +8,13 @@ different activities and only the second one is evidence.
 
 from __future__ import annotations
 
+import re
+import time
+
 from app.agents.common import (
     AGENT_VERSION,
     IDENTITY_BLOCK,
+    AgentError,
     AgentResult,
     audit_citations,
     complete_structured,
@@ -18,10 +22,20 @@ from app.agents.common import (
     strip_invented_claims,
     wrap_sources,
 )
+from app.core.errors import ErrorCode
 from app.providers.base import Message
 from app.providers.resolver import ProviderResolver
 from app.schemas.agent import AnalysisOutput, Plan, ResearchOutput, WriterOutput
 from app.search.base import SearchResult
+
+_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.S | re.I)
+
+
+def _strip_think_blocks(text: str) -> str:
+    cleaned = _THINK_BLOCK_RE.sub("", text).strip()
+    if "</think>" in cleaned.lower():
+        cleaned = re.split(r"</think>", cleaned, maxsplit=1, flags=re.I)[-1].strip()
+    return cleaned
 
 WRITER_SYSTEM = (IDENTITY_BLOCK + """
 You are the writer in Auron.
@@ -54,13 +68,7 @@ Rules:
 CHAT_WRITER_SYSTEM = (IDENTITY_BLOCK + """
 You are responding in direct chat mode in Auron (no web search was performed).
 
-Reply with a single JSON object with exactly these keys:
-{
-  "title": "a short title",
-  "markdown": "your warm, natural, conversational reply as GitHub-flavoured markdown",
-  "warnings": [],
-  "status": "completed"
-}
+Reply directly with plain GitHub-flavoured markdown (do NOT wrap your reply in JSON).
 
 Rules:
 - Reply warmly, naturally, and conversationally. Match the user's tone and length: keep
@@ -129,6 +137,51 @@ async def write_draft(
             {"role": "system", "content": CHAT_WRITER_SYSTEM},
             {"role": "user", "content": content},
         ]
+        started = time.perf_counter()
+        response, switch = await resolver.complete(
+            messages,
+            schema=None,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+        markdown = strip_invented_claims(
+            normalise_citation_markers(_strip_think_blocks(response.text))
+        ).strip()
+        if not markdown:
+            raise AgentError(
+                ErrorCode.SCHEMA_VALIDATION,
+                "direct chat reply was empty",
+                raw_output=response.text,
+            )
+        output = WriterOutput(
+            title=plan.objective_restated.strip()[:120] or "Reply",
+            markdown=markdown,
+            warnings=[],
+            status="completed",
+        )
+        usage = response.usage
+        fallback_reason = (
+            None
+            if switch is None
+            else (
+                f"{switch.from_provider} failed with {switch.reason.value} after "
+                f"{switch.attempts} attempt(s); {switch.to_provider} answered"
+            )
+        )
+        return AgentResult(
+            output=output,
+            provider_config_id=response.provider_config_id,
+            provider_type=response.provider_type,
+            model_name=response.model_name,
+            tokens_in=(usage.tokens_in or 0) if usage else 0,
+            tokens_out=(usage.tokens_out or 0) if usage else 0,
+            latency_ms=int((time.perf_counter() - started) * 1000),
+            fallback_triggered=switch is not None,
+            fallback_reason=fallback_reason,
+            raw_output=response.text,
+            warnings=[],
+            citation_report=audit_citations(output.markdown, []),
+        )
     else:
         findings = "\n".join(
             f"- {finding.claim} [{', '.join(finding.source_ids) or 'no source'}] "

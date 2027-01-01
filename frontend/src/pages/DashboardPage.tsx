@@ -438,7 +438,9 @@ export function DashboardPage({
                           isCurrent={live}
                           onOpenRecord={() => onOpenRecord(workflow.id)}
                           onCancel={() => void monitor.cancelRun()}
-                          onRunAgain={() => void monitor.startRun()}
+                          onRunAgain={() =>
+                            void monitor.startRun(turn.request_text ?? undefined, mode)
+                          }
                           onDecision={monitor.decide}
                           onPreviewSource={(source) => setPreview({ kind: 'source', source })}
                           artifacts={live ? artifacts : []}

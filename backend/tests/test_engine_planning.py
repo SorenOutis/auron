@@ -98,22 +98,15 @@ def test_next_after_orchestrator_routes_chat_straight_to_writer():
 
 
 async def test_writer_direct_chat_skips_research_and_returns_markdown():
-    import json
-
     from app.agents import writer
     from app.providers.fake import FakeProvider
     from app.providers.resolver import ProviderResolver
     from app.schemas.agent import ResearchOutput
 
-    payload = json.dumps(
-        {
-            "title": "Hello",
-            "markdown": "Hi there! How can I help?",
-            "warnings": [],
-            "status": "completed",
-        }
+    resolver = ProviderResolver(
+        primary=FakeProvider(responses=["<think>brief</think>\nHi there! How can I help?"]),
+        max_retries=0,
     )
-    resolver = ProviderResolver(primary=FakeProvider(responses=[payload]), max_retries=0)
     result = await writer.write_draft(
         resolver,
         objective="hi",
@@ -126,3 +119,12 @@ async def test_writer_direct_chat_skips_research_and_returns_markdown():
     )
     assert result.output.markdown == "Hi there! How can I help?"
     assert result.warnings == []
+
+
+def test_extract_json_object_handles_trailing_brace_and_single_quotes():
+    from app.providers.base import extract_json_object
+
+    assert extract_json_object('{"ok": true} {') == {"ok": True}
+    assert extract_json_object(
+        "{'include_research': false, 'notes': 'chat only'}{"
+    ) == {"include_research": False, "notes": "chat only"}
