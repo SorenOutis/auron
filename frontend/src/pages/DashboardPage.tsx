@@ -35,6 +35,8 @@ export function DashboardPage({
   onOpenRecord,
   onManageProviders,
   onConversationsChanged,
+  sidebarOpen = true,
+  onShowSidebar,
 }: {
   conversationId: string | null
   conversations: Workflow[] | null
@@ -42,6 +44,8 @@ export function DashboardPage({
   onOpenRecord: (id: string) => void
   onManageProviders: () => void
   onConversationsChanged: () => void
+  sidebarOpen?: boolean
+  onShowSidebar?: () => void
 }) {
   const monitor = useRunMonitor(conversationId)
   const workflow = monitor.workflow
@@ -422,25 +426,50 @@ export function DashboardPage({
     <div className="flex h-full min-h-0 flex-col">
       {conversationId !== null && (
         <header className="material sticky top-0 z-20 flex items-center justify-between gap-4 border-b border-hairline px-4 py-2.5 sm:px-6 sm:py-3">
-          <div className="min-w-0">
-            <h1 className="truncate text-[13.5px] font-semibold leading-snug tracking-[-0.01em] text-bone">
-              {conversationTitle ?? 'Conversation'}
-            </h1>
-            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px] text-ink-600">
-              {headerStatus.label !== 'delivered' && (
-                <span className="inline-flex items-center gap-1.5 rounded-md bg-badge px-2 py-0.5">
-                  <span className={`glyph ${headerStatus.glyph}`} aria-hidden="true" />
-                  <span className={headerStatus.tone}>{headerStatus.label}</span>
-                </span>
-              )}
-              {monitor.run !== null && (
-                <span>
-                  {workflow !== null && workflow.runs.length > 1
-                    ? `Turn ${monitor.run.run_number} of ${workflow.runs.length}`
-                    : `Run ${monitor.run.run_number}`}
-                </span>
-              )}
-              {workflow !== null && <span>{relativeTime(workflow.updated_at)}</span>}
+          <div className="flex min-w-0 items-center gap-2.5">
+            {!sidebarOpen && onShowSidebar !== undefined && (
+              <button
+                type="button"
+                onClick={onShowSidebar}
+                aria-label="Show sidebar"
+                title="Show sidebar ([)"
+                className="hidden size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-hairline bg-surface text-ink-400 shadow-card transition-colors hover:border-hairline-strong hover:bg-surface-hover hover:text-bone md:flex"
+              >
+                <svg
+                  viewBox="0 0 16 16"
+                  className="size-3.5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <rect x="2" y="2.75" width="12" height="10.5" rx="2" />
+                  <path d="M6 2.75v10.5" />
+                </svg>
+              </button>
+            )}
+            <div className="min-w-0">
+              <h1 className="truncate text-[13.5px] font-semibold leading-snug tracking-[-0.01em] text-bone">
+                {conversationTitle ?? 'Conversation'}
+              </h1>
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px] text-ink-600">
+                {headerStatus.label !== 'delivered' && (
+                  <span className="inline-flex items-center gap-1.5 rounded-md bg-badge px-2 py-0.5">
+                    <span className={`glyph ${headerStatus.glyph}`} aria-hidden="true" />
+                    <span className={headerStatus.tone}>{headerStatus.label}</span>
+                  </span>
+                )}
+                {monitor.run !== null && (
+                  <span>
+                    {workflow !== null && workflow.runs.length > 1
+                      ? `Turn ${monitor.run.run_number} of ${workflow.runs.length}`
+                      : `Run ${monitor.run.run_number}`}
+                  </span>
+                )}
+                {workflow !== null && <span>{relativeTime(workflow.updated_at)}</span>}
+              </div>
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
