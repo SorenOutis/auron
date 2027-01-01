@@ -11,9 +11,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
 from app.core.settings import Settings
-from app.db.models import AuditEvent, AuthToken, User
+from app.db.models import AuditEvent, AuthToken, ProviderConfig, User
 from app.services import auth as auth_service
 from app.services.email import EmailMessage
+from app.services.workflows import _enabled_providers
 
 pytestmark = pytest.mark.integration
 
@@ -120,3 +121,22 @@ async def test_admin_can_list_users_and_suspend_with_audit_event(
     ).scalar_one_or_none()
     assert audit is not None
     assert audit.metadata_json["new_status"] == "suspended"
+
+
+async def test_student_uses_platform_admin_provider_fallback(
+    db_session: AsyncSession, user: User, student_user: User
+) -> None:
+    admin_provider = ProviderConfig(
+        user_id=user.id,
+        provider_type="openai",
+        display_name="Platform Default",
+        base_url="https://api.example.invalid/v1",
+        model_name="platform-model",
+        is_enabled=True,
+        is_default=True,
+    )
+    db_session.add(admin_provider)
+    await db_session.flush()
+
+    resolved = await _enabled_providers(db_session, student_user.id)
+    assert any(p.id == admin_provider.id for p in resolved)
