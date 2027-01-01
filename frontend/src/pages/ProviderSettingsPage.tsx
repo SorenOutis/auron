@@ -61,29 +61,69 @@ function ProviderRow({
   }
 
   return (
-    <li className="border-t border-hairline px-4 py-4 first:border-t-0 sm:px-5">
+    <li className="border-t border-hairline px-4 py-4 transition-colors first:border-t-0 hover:bg-surface-hover/50 sm:px-5">
       <div className="flex flex-wrap items-start justify-between gap-x-8 gap-y-3">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-            <span className={`glyph ${testGlyph(provider)}`} aria-hidden="true" />
-            <span className="text-[13px] text-bone">{provider.display_name}</span>
-            {provider.is_default && <span className="tag border-ink-600 text-ink-300">default</span>}
-            <EligibilityTag provider={provider} />
-          </div>
-
-          <p className="mt-2 text-[11px] text-ink-500">
-            {provider.provider_type} · {provider.model_name} · {provider.base_url}
-          </p>
-          <p className="mt-0.5 text-[11px] text-ink-600">
-            key: {provider.api_key_masked ?? 'none stored'}
-          </p>
-          {!provider.fallback_eligible &&
-            provider.fallback_ineligible_reason !== null &&
-            testState?.id !== provider.id && (
-              <p className="mt-1.5 max-w-prose text-[12px] leading-relaxed text-ink-500">
-                {provider.fallback_ineligible_reason}
-              </p>
+        <div className="flex min-w-0 items-start gap-3">
+          <span
+            aria-hidden="true"
+            className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg border border-hairline bg-surface-subtle text-ink-400"
+          >
+            {provider.provider_type === 'ollama' ? (
+              <svg
+                viewBox="0 0 16 16"
+                className="size-4"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <rect x="2.5" y="3" width="11" height="10" rx="2" />
+                <path d="M5.5 7h5M5.5 10h3" />
+              </svg>
+            ) : (
+              <svg
+                viewBox="0 0 16 16"
+                className="size-4"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M8 2.25 13 5v6l-5 2.75L3 11V5l5-2.75Z" />
+                <path d="M8 7.75V13.75M13 5 8 7.75 3 5" />
+              </svg>
             )}
+          </span>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+              <span className={`glyph ${testGlyph(provider)}`} aria-hidden="true" />
+              <span className="text-[13.5px] font-medium text-bone">{provider.display_name}</span>
+              {provider.is_default && (
+                <span className="tag border-ember/30 bg-ember-tint text-ember-soft">default</span>
+              )}
+              <EligibilityTag provider={provider} />
+            </div>
+
+            <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-ink-500">
+              <span className="rounded bg-badge px-1.5 py-0.5 font-mono text-[10.5px] text-ink-300">
+                {provider.model_name}
+              </span>
+              <span>{provider.provider_type}</span>
+              <span className="truncate">{provider.base_url}</span>
+            </p>
+            <p className="mt-1 font-mono text-[10.5px] text-ink-600">
+              key: {provider.api_key_masked ?? 'none stored'}
+            </p>
+            {!provider.fallback_eligible &&
+              provider.fallback_ineligible_reason !== null &&
+              testState?.id !== provider.id && (
+                <p className="mt-1.5 max-w-prose text-[12px] leading-relaxed text-ink-500">
+                  {provider.fallback_ineligible_reason}
+                </p>
+              )}
+          </div>
         </div>
 
         <div className="flex shrink-0 items-center gap-4 pt-0.5">
@@ -253,12 +293,61 @@ export function ProviderSettingsPage() {
         </p>
       )}
 
+      {providers !== null && providers.length > 0 && (
+        <section
+          aria-label="Provider summary"
+          className="panel grid grid-cols-3 divide-x divide-hairline"
+        >
+          <div className="px-4 py-3.5 sm:px-5">
+            <p className="text-[10.5px] font-medium text-ink-500">Configured</p>
+            <p className="mt-1 text-[18px] font-semibold tracking-[-0.02em] tabular-nums text-bone">
+              {providers.length}
+            </p>
+          </div>
+          <div className="px-4 py-3.5 sm:px-5">
+            <p className="text-[10.5px] font-medium text-ink-500">Default</p>
+            <p className="mt-1 truncate text-[13.5px] font-medium text-bone">
+              {providers.find((p) => p.is_default)?.display_name ?? 'None'}
+            </p>
+          </div>
+          <div className="px-4 py-3.5 sm:px-5">
+            <p className="text-[10.5px] font-medium text-ink-500">Fallback ready</p>
+            <p className="mt-1 text-[18px] font-semibold tracking-[-0.02em] tabular-nums text-bone">
+              {providers.filter((p) => p.fallback_eligible).length}
+            </p>
+          </div>
+        </section>
+      )}
+
       {formOpen && (
         <form onSubmit={handleSubmit} className="panel p-5 sm:p-6">
-          <h2 className="text-[14px] font-semibold text-bone">New provider</h2>
-          <p className="mt-1 text-[11.5px] text-ink-500">
-            Credentials are stored encrypted. Add and test separately.
-          </p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-[14px] font-semibold text-bone">New provider</h2>
+              <p className="mt-1 text-[11.5px] text-ink-500">
+                Credentials are stored encrypted. Add and test separately.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { label: 'OpenAI', type: 'openai' as ProviderType, url: 'https://api.openai.com/v1' },
+                { label: 'OpenRouter', type: 'openai' as ProviderType, url: 'https://openrouter.ai/api/v1' },
+                { label: 'Ollama', type: 'ollama' as ProviderType, url: 'http://localhost:11434' },
+              ].map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => {
+                    setProviderType(preset.type)
+                    setBaseUrl(preset.url)
+                  }}
+                  className="cursor-pointer rounded-md border border-hairline bg-surface-subtle px-2 py-1 text-[11px] font-medium text-ink-400 transition-colors hover:border-hairline-strong hover:text-bone"
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+          </div>
           <div className="mt-5 grid gap-x-6 gap-y-5 sm:grid-cols-2">
             <div>
               <label htmlFor="provider-type" className="label-micro">
@@ -381,7 +470,7 @@ export function ProviderSettingsPage() {
       )}
 
       {providers !== null && providers.length > 0 && (
-        <ul className="overflow-hidden rounded-card border border-hairline bg-white/[0.02]">
+        <ul className="overflow-hidden rounded-card border border-hairline bg-surface">
           {providers.map((provider) => (
             <ProviderRow
               key={provider.id}

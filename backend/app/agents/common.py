@@ -15,7 +15,6 @@ Three things live here because all agents need them to behave identically:
 from __future__ import annotations
 
 import html
-import json
 import re
 import time
 import uuid
@@ -26,7 +25,7 @@ from typing import Any
 from pydantic import BaseModel, ValidationError
 
 from app.core.errors import ErrorCode
-from app.providers.base import Message, ModelResponse, ProviderError
+from app.providers.base import Message, ModelResponse, ProviderError, extract_json_object
 from app.providers.resolver import ProviderResolver, ProviderSwitch
 from app.schemas.agent import CitationReport, Finding, ReviewOutput
 from app.search.base import SearchResult
@@ -229,18 +228,7 @@ def parse_json_object(text: str) -> Any:
     finds the outermost object without inventing or repairing any fields — coercion is
     what the plan forbids, not parsing.
     """
-    candidate = text.strip()
-    if candidate.startswith("```"):
-        candidate = re.sub(r"^```(?:json)?\s*", "", candidate)
-        candidate = re.sub(r"\s*```$", "", candidate)
-    try:
-        return json.loads(candidate)
-    except json.JSONDecodeError:
-        start = candidate.find("{")
-        end = candidate.rfind("}")
-        if start == -1 or end <= start:
-            raise
-        return json.loads(candidate[start : end + 1])
+    return extract_json_object(text)
 
 
 def _validation_summary(exc: ValidationError) -> str:

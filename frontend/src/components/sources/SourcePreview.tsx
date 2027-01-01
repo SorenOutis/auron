@@ -67,7 +67,7 @@ export function SourcePreview({
           type="button"
           onClick={onClose}
           aria-label="Close source preview"
-          className="flex size-9 items-center justify-center rounded-full text-ink-500 transition-colors hover:bg-white/[0.07] hover:text-bone sm:size-8"
+          className="flex size-9 items-center justify-center rounded-lg text-ink-500 transition-colors hover:bg-surface-hover hover:text-bone sm:size-8"
         >
           <CloseIcon />
         </button>

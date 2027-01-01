@@ -109,7 +109,7 @@ export function AssistantTurn({
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
           <span className="text-[13.5px] font-semibold leading-none text-bone">Auron</span>
           <span
-            className={`inline-flex items-center gap-1.5 rounded-full bg-white/[0.055] px-2 py-0.5 text-[10.5px] font-medium ${statusTone(run.status)}`}
+            className={`inline-flex items-center gap-1.5 rounded-md bg-badge px-2 py-0.5 text-[10.5px] font-medium ${statusTone(run.status)}`}
           >
             <span className={`glyph ${statusGlyph(run.status)}`} aria-hidden="true" />
             {label}
@@ -286,7 +286,7 @@ export function AssistantTurn({
         {run.sources.length > 0 && (
           <details
             open
-            className="group mt-6 rounded-card border border-hairline bg-white/[0.018] open:bg-white/[0.028]"
+            className="group mt-6 rounded-card border border-hairline bg-surface-subtle open:bg-surface"
           >
             <summary className="cursor-pointer list-none px-4 py-3 text-[11.5px] font-medium text-ink-400 transition-colors hover:text-bone [&::-webkit-details-marker]:hidden">
               <span className="flex flex-wrap items-center gap-x-2 gap-y-1">

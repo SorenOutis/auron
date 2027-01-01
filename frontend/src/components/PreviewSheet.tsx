@@ -44,7 +44,7 @@ export function PreviewSheet({
   return (
     <div className="fixed inset-0 z-[60] flex items-end justify-center sm:items-center xl:hidden">
       <div
-        className="absolute inset-0 bg-black/55 backdrop-blur-[2px]"
+        className="absolute inset-0 bg-scrim backdrop-blur-[2px]"
         onClick={onClose}
         aria-hidden="true"
       />
@@ -53,7 +53,7 @@ export function PreviewSheet({
         role="dialog"
         aria-modal="true"
         aria-label={label}
-        className="relative flex max-h-[86dvh] w-full flex-col overflow-hidden rounded-t-panel border border-hairline-strong bg-[#211f1c] shadow-float motion-safe:animate-[auron-rise_240ms_ease-out] sm:mx-4 sm:max-h-[80dvh] sm:w-[640px] sm:max-w-[calc(100%-2rem)] sm:rounded-panel"
+        className="relative flex max-h-[86dvh] w-full flex-col overflow-hidden rounded-t-panel border border-hairline-strong bg-panel-raised shadow-float motion-safe:animate-[auron-rise_240ms_ease-out] sm:mx-4 sm:max-h-[80dvh] sm:w-[640px] sm:max-w-[calc(100%-2rem)] sm:rounded-panel"
       >
         {children}
       </div>

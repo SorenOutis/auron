@@ -60,7 +60,7 @@ export function DocumentSuggestion({
 
   return (
     <section
-      className="mt-5 rounded-card border border-hairline bg-white/[0.022] p-4"
+      className="mt-5 rounded-card border border-hairline bg-surface-subtle p-4"
       aria-label="Create a document"
     >
       <div className="flex items-start gap-3">
@@ -97,7 +97,7 @@ export function DocumentSuggestion({
                 return (
                   <li
                     key={artifact.format}
-                    className="flex items-center gap-2 rounded-xl border border-hairline bg-white/[0.025] p-1.5 pl-2 transition-colors hover:border-hairline-strong hover:bg-white/[0.045]"
+                    className="flex items-center gap-2 rounded-lg border border-hairline bg-surface p-1.5 pl-2 transition-colors hover:border-hairline-strong hover:bg-surface-hover"
                   >
                     <button
                       type="button"
@@ -122,7 +122,7 @@ export function DocumentSuggestion({
                       href={artifact.url}
                       download={artifact.filename}
                       aria-label={`Download ${artifact.filename}`}
-                      className="flex size-8 shrink-0 items-center justify-center rounded-full text-ink-500 transition-colors hover:bg-white/[0.07] hover:text-bone"
+                      className="flex size-8 shrink-0 items-center justify-center rounded-lg text-ink-500 transition-colors hover:bg-surface-hover hover:text-bone"
                     >
                       <DownloadIcon />
                     </a>
@@ -144,7 +144,7 @@ export function DocumentSuggestion({
                     type="button"
                     onClick={() => onGenerate(item.format)}
                     disabled={generating !== null}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-full border border-hairline bg-white/[0.035] px-2.5 text-[11px] font-medium text-ink-300 transition-colors hover:border-hairline-strong hover:bg-white/[0.07] hover:text-bone disabled:cursor-not-allowed disabled:opacity-50"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-hairline bg-surface px-2.5 text-[11px] font-medium text-ink-300 transition-colors hover:border-hairline-strong hover:bg-surface-hover hover:text-bone disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <ArtifactIcon format={item.format} className="size-3" />
                     {generating === item.format ? 'Creating…' : item.label}

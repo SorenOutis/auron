@@ -33,3 +33,33 @@ async def test_resolver_tolerates_a_missing_fallback():
     await resolver.aclose()
 
     assert primary.close_calls == 1
+
+
+async def test_verify_structured_output_tolerates_think_blocks_and_fences():
+    from app.providers.base import verify_structured_output
+
+    captured: dict[str, int] = {}
+
+    class ReasoningFake(FakeProvider):
+        async def complete(self, messages, **kwargs):
+            captured["max_tokens"] = kwargs["max_tokens"]
+            return await super().complete(messages, **kwargs)
+
+    provider = ReasoningFake(
+        responses=['<think>checking schema</think>\n```json\n{"ok": true, "note": "probe"}\n```']
+    )
+    result = await verify_structured_output(provider)
+
+    assert result.verified is True
+    assert provider.structured_output_verified is True
+    assert captured["max_tokens"] >= 512
+
+
+async def test_verify_structured_output_reports_empty_content():
+    from app.providers.base import verify_structured_output
+
+    provider = FakeProvider(responses=[""])
+    result = await verify_structured_output(provider)
+
+    assert result.verified is False
+    assert "empty content" in (result.reason or "")

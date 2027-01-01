@@ -61,7 +61,7 @@ export function RunProgress({
         aria-valuetext={
           total > 0 ? `${finished} of ${total} planned steps finished` : 'planning has not finished'
         }
-        className="mt-2 h-1 w-full overflow-hidden rounded-full bg-white/[0.06]"
+        className="mt-2 h-1 w-full overflow-hidden rounded-full bg-badge"
       >
         {total > 0 ? (
           <div
