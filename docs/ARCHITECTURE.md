@@ -135,7 +135,7 @@ the run instead of spending the backup's quota to hide a 401 or repeat a malform
 | `agent_events` | append-only event log | the source for SSE replay and exports |
 | `eval_reports` | stored evaluation reports | JSON; read-only API |
 
-Migrations `0001`–`0009`, each with a working `downgrade()` and constraint names set with
+Migrations `0001`–`0010`, each with a working `downgrade()` and constraint names set with
 `op.f()` so PostgreSQL sees the same name Alembic thinks it created.
 
 ### Watching a run

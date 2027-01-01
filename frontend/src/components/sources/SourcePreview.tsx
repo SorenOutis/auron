@@ -1,5 +1,6 @@
 import type { WorkflowSource } from '../../lib/api'
 import {
+  safeExternalUrl,
   sourceCharacters,
   sourceHost,
   sourcePreview,
@@ -56,6 +57,7 @@ export function SourcePreview({
   const preview = sourcePreview(source)
   const characters = sourceCharacters(source)
   const truncated = sourceTruncated(source)
+  const externalUrl = safeExternalUrl(source.url)
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -132,17 +134,19 @@ export function SourcePreview({
             </dl>
           </div>
 
-          <div className="shrink-0 border-t border-hairline p-4">
-            <a
-              href={source.url}
-              target="_blank"
-              rel="noreferrer"
-              className="btn btn-primary w-full justify-center"
-            >
-              Open original
-              <ExternalIcon />
-            </a>
-      </div>
+          {externalUrl !== null && (
+            <div className="shrink-0 border-t border-hairline p-4">
+              <a
+                href={externalUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="btn btn-primary w-full justify-center"
+              >
+                Open original
+                <ExternalIcon />
+              </a>
+            </div>
+          )}
     </div>
   )
 }

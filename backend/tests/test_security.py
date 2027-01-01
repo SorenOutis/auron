@@ -12,6 +12,7 @@ from app.core.security import (
     clear_session_cookie,
     create_access_token,
     decode_access_token,
+    decode_session_token,
     hash_password,
     set_session_cookie,
     verify_password,
@@ -43,6 +44,13 @@ def test_token_round_trip_yields_the_user_id():
     token = create_access_token(user_id, settings())
 
     assert decode_access_token(token, settings()) == user_id
+
+
+def test_session_token_carries_token_version():
+    user_id = uuid.uuid4()
+    token = create_access_token(user_id, settings(), token_version=3)
+
+    assert decode_session_token(token, settings()) == (user_id, 3)
 
 
 def test_expired_token_is_rejected():

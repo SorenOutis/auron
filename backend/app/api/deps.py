@@ -13,7 +13,7 @@ from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import UnauthenticatedError
-from app.core.security import SESSION_COOKIE, decode_access_token
+from app.core.security import SESSION_COOKIE, decode_session_token
 from app.core.settings import Settings, get_settings
 from app.db.models import User
 from app.db.session import get_session
@@ -38,13 +38,17 @@ async def get_current_user(
     if not token:
         raise UnauthenticatedError("Authentication required")
 
-    user_id = decode_access_token(token, settings)
-    if user_id is None:
+    decoded = decode_session_token(token, settings)
+    if decoded is None:
         raise UnauthenticatedError("Session is invalid or has expired")
+    user_id, token_version = decoded
 
     user = await get_user_by_id(session, user_id)
     if user is None:
         raise UnauthenticatedError("Session refers to an unknown account")
+
+    if token_version != (user.token_version or 0):
+        raise UnauthenticatedError("Session has been revoked")
 
     return user
 

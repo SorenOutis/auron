@@ -30,3 +30,13 @@ export function sourceCharacters(source: WorkflowSource): number | null {
 export function sourceTruncated(source: WorkflowSource): boolean {
   return source.source_metadata_json.truncated === true
 }
+
+/** Allow only http/https external links from retrieved source metadata. */
+export function safeExternalUrl(url: string): string | null {
+  try {
+    const parsed = new URL(url)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? url : null
+  } catch {
+    return null
+  }
+}
