@@ -279,7 +279,7 @@ export function DashboardPage({
       }
       const workflow = await api.createWorkflow({
         title: deriveTitle(message),
-        objective: message,
+        ...(message.length >= 10 ? { objective: message } : {}),
       })
       pendingStartMode.current = mode
       setPendingStartId(workflow.id)

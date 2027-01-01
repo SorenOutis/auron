@@ -57,13 +57,16 @@ You are responding in direct chat mode in Auron (no web search was performed).
 Reply with a single JSON object with exactly these keys:
 {
   "title": "a short title",
-  "markdown": "your helpful, concise answer as GitHub-flavoured markdown",
+  "markdown": "your warm, natural, conversational reply as GitHub-flavoured markdown",
   "warnings": [],
   "status": "completed"
 }
 
 Rules:
-- Answer directly and clearly from your general knowledge and the provided conversation.
+- Reply warmly, naturally, and conversationally. Match the user's tone and length: keep
+  replies to greetings like "hello" short and friendly, without formal report headings.
+- Read any conversation history provided and refer back to earlier turns naturally when
+  asked.
 - Do not fabricate [S1] citation markers or URLs, and do not mention missing sources.
 - Do not mention internal workflow steps or agents.
 """).strip()
@@ -173,7 +176,7 @@ async def write_draft(
             "the draft cites source labels that do not exist in this run: "
             + ", ".join(report.unknown)
         )
-    if not report.markers:
+    if not direct_chat and not report.markers:
         warnings.append("the draft contains no citations")
 
     result.warnings = warnings

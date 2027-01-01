@@ -480,6 +480,48 @@ describe('DashboardPage', () => {
     expect(mockedApi.startRun.mock.calls[0][1]).toMatch(/^[0-9a-f-]{36}$/)
   })
 
+  it('omits objective for short greetings like "hello" so backend validation passes', async () => {
+    const task = 'hello'
+    mockedApi.me.mockResolvedValue(USER)
+    mockedApi.listWorkflows.mockResolvedValue({ items: [], next_cursor: null })
+    mockedApi.listProviders.mockResolvedValue([PROVIDER])
+    const created: Workflow = {
+      ...WORKFLOW,
+      id: 'w-hello',
+      title: task,
+      objective: task,
+      status: 'draft',
+      created_at: NOW,
+      updated_at: NOW,
+    }
+    mockedApi.createWorkflow.mockResolvedValue(created)
+    mockedApi.getWorkflow.mockResolvedValue({ ...created, runs: [] })
+    mockedApi.startRun.mockResolvedValue({
+      run: { ...RUN_SUMMARY, id: 'r-hello', workflow_id: 'w-hello', status: 'planning' },
+      created: true,
+    })
+    mockedApi.getRun.mockResolvedValue({
+      ...RUN,
+      id: 'r-hello',
+      workflow_id: 'w-hello',
+      status: 'planning',
+      final_output: null,
+      steps: [],
+      sources: [],
+    })
+
+    render(<App />)
+
+    fireEvent.change(await screen.findByLabelText('Message Auron'), {
+      target: { value: task },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
+
+    await waitFor(() => expect(mockedApi.createWorkflow).toHaveBeenCalledTimes(1))
+    expect(mockedApi.createWorkflow.mock.calls[0][0]).toEqual({ title: task })
+    await waitFor(() => expect(mockedApi.startRun).toHaveBeenCalledTimes(1))
+  })
+
   it('asks for a human decision inside the conversation', async () => {
     mockedApi.me.mockResolvedValue(USER)
     mockedApi.listWorkflows.mockResolvedValue({

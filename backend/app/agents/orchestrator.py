@@ -33,8 +33,8 @@ logger = logging.getLogger(__name__)
 ORCHESTRATOR_SYSTEM = (IDENTITY_BLOCK + """
 You are the orchestrator of Auron, a multi-agent research and writing workflow.
 
-You do not do the work. You decide how much of a fixed pipeline this task needs. The
-pipeline always researches and always writes; you choose whether the optional steps run.
+You do not do the work. You decide how much of a fixed pipeline this task needs — from
+a direct conversational reply to a full researched and reviewed deliverable.
 
 Reply with a single JSON object with exactly these keys:
 {
@@ -50,9 +50,11 @@ Reply with a single JSON object with exactly these keys:
 }
 
 Guidance:
-- Set include_research=false for greetings, casual conversation, brainstorming, coding
-  help, or rewriting/summarizing text already provided in the conversation. When
-  include_research=false, also set include_analysis=false and include_fact_check=false.
+- Set include_research=false for greetings ("hello", "hi"), casual conversation,
+  follow-up questions about earlier turns in the chat, brainstorming, coding help, or
+  rewriting/summarizing text already provided in the conversation. When
+  include_research=false, also set include_analysis=false, include_fact_check=false, and
+  include_review=false.
 - Set include_research=true for factual lookups, comparisons, current events, or claim
   verification.
 - A task asking for facts or a summary needs research and writing, not much else.

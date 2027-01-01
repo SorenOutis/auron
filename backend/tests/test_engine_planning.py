@@ -125,3 +125,4 @@ async def test_writer_direct_chat_skips_research_and_returns_markdown():
         direct_chat=True,
     )
     assert result.output.markdown == "Hi there! How can I help?"
+    assert result.warnings == []
