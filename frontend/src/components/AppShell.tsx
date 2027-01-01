@@ -2,9 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 
 import { AuronMark } from './AuronMark'
+import { CommandPalette } from './CommandPalette'
+import type { CommandItem } from './CommandPalette'
+import { ThemeSwitch } from './ThemeSwitch'
 import { describeError, useAuth } from '../features/auth/auth-context'
 import { api } from '../lib/api'
 import type { Health, Workflow } from '../lib/api'
+import { useTheme } from '../lib/theme'
 import {
   groupConversations,
   isActiveStatus,
@@ -56,6 +60,24 @@ function MenuIcon() {
       aria-hidden="true"
     >
       <path d="M3.5 6h13M3.5 10h13M3.5 14h13" />
+    </svg>
+  )
+}
+
+function SidebarIcon() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      className="size-3.5"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="2" y="2.75" width="12" height="10.5" rx="2" />
+      <path d="M6 2.75v10.5" />
     </svg>
   )
 }
@@ -207,7 +229,7 @@ function ConversationRow({
         aria-current={active ? 'true' : undefined}
         title={workflow.objective || workflow.title}
         className={`flex w-full items-start gap-2.5 rounded-[10px] py-2.5 pl-2.5 pr-8 text-left transition-colors duration-150 ${
-          active ? 'bg-white/[0.085]' : 'hover:bg-white/[0.045]'
+          active ? 'bg-surface-active' : 'hover:bg-surface-hover'
         }`}
       >
         <span
@@ -299,6 +321,8 @@ function SidebarBody({
   health,
   healthError,
   onRefreshHealth,
+  onOpenCommandPalette,
+  onHideSidebar,
   onClose,
 }: {
   current: View
@@ -311,9 +335,12 @@ function SidebarBody({
   health: Health | null
   healthError: string | null
   onRefreshHealth: () => void
+  onOpenCommandPalette: () => void
+  onHideSidebar: () => void
   onClose?: () => void
 }) {
   const { user, signOut } = useAuth()
+  const { theme, setTheme } = useTheme()
   const [query, setQuery] = useState('')
   const system = healthState(health)
   const database = health?.checks.database
@@ -348,12 +375,21 @@ function SidebarBody({
             </span>
           </div>
         </div>
+        <button
+          type="button"
+          onClick={onHideSidebar}
+          aria-label="Hide sidebar"
+          title="Hide sidebar ([)"
+          className="mt-0.5 hidden size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-ink-500 transition-colors hover:bg-surface-hover hover:text-bone md:flex"
+        >
+          <SidebarIcon />
+        </button>
         {onClose !== undefined && (
           <button
             type="button"
             onClick={onClose}
             aria-label="Close navigation"
-            className="mt-0.5 flex size-9 cursor-pointer items-center justify-center rounded-full text-ink-500 transition-colors hover:bg-surface-hover hover:text-bone md:hidden"
+            className="mt-0.5 flex size-9 cursor-pointer items-center justify-center rounded-lg text-ink-500 transition-colors hover:bg-surface-hover hover:text-bone md:hidden"
           >
             <CloseIcon />
           </button>
@@ -361,19 +397,30 @@ function SidebarBody({
       </div>
 
       <div className="px-3">
-        <button
-          type="button"
-          onClick={onNewChat}
-          className="flex h-11 w-full cursor-pointer items-center gap-2 rounded-full bg-white/[0.075] px-3 text-[13px] font-medium text-ink-200 transition-colors duration-150 hover:bg-white/[0.11] hover:text-bone active:scale-[0.99] sm:h-9 sm:text-[12.5px]"
-        >
-          <PlusIcon />
-          New chat
-          {conversations !== null && conversations.length > 0 && (
-            <span className="ml-auto rounded-full bg-black/20 px-1.5 py-0.5 font-mono text-[10px] text-ink-500">
-              {conversations.length}
-            </span>
-          )}
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onNewChat}
+            className="flex h-10 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg border border-hairline bg-surface px-3 text-[13px] font-medium text-ink-200 shadow-card transition-colors duration-150 hover:border-hairline-strong hover:bg-surface-hover hover:text-bone active:scale-[0.99] sm:h-8 sm:text-[12.5px]"
+          >
+            <PlusIcon />
+            <span className="truncate">New chat</span>
+            {conversations !== null && conversations.length > 0 && (
+              <span className="ml-auto rounded-md bg-badge px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-ink-500">
+                {conversations.length}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={onOpenCommandPalette}
+            aria-label="Open command menu"
+            title="Command menu (⌘K)"
+            className="flex h-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-hairline bg-surface px-2 font-mono text-[10.5px] text-ink-500 shadow-card transition-colors hover:border-hairline-strong hover:bg-surface-hover hover:text-bone sm:h-8"
+          >
+            ⌘K
+          </button>
+        </div>
 
         <div className="relative mt-2">
           <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-600">
@@ -387,7 +434,7 @@ function SidebarBody({
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Search conversations"
-            className="h-10 w-full rounded-[10px] border border-transparent bg-black/20 pl-8 pr-2.5 text-[12.5px] text-bone outline-none transition-colors placeholder:text-ink-600 hover:bg-black/25 focus:border-ember/30 focus:bg-black/25 focus:ring-2 focus:ring-ember/10 sm:h-8 sm:text-[12px]"
+            className="h-9 w-full rounded-lg border border-hairline bg-field pl-8 pr-2.5 text-[12.5px] text-bone outline-none transition-colors placeholder:text-ink-600 hover:border-hairline-strong focus:border-ember/45 focus:ring-2 focus:ring-ember/15 sm:h-8 sm:text-[12px]"
           />
         </div>
       </div>
@@ -436,10 +483,10 @@ function SidebarBody({
                 type="button"
                 aria-current={active ? 'page' : undefined}
                 onClick={() => onNavigate(item.view)}
-                className={`flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-colors duration-150 ${
+                className={`flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left transition-colors duration-150 ${
                   active
-                    ? 'bg-white/[0.085] text-bone'
-                    : 'text-ink-300 hover:bg-white/[0.045] hover:text-bone'
+                    ? 'bg-surface-active text-bone'
+                    : 'text-ink-300 hover:bg-surface-hover hover:text-bone'
                 }`}
               >
                 <span className={active ? 'text-ember-soft' : 'text-ink-500'}>{item.icon()}</span>
@@ -450,7 +497,7 @@ function SidebarBody({
           })}
         </nav>
 
-        <div className="mt-3 rounded-[12px] border border-hairline bg-white/[0.025] p-2.5">
+        <div className="mt-3 rounded-lg border border-hairline bg-surface p-2.5">
           <button
             type="button"
             onClick={onRefreshHealth}
@@ -481,9 +528,13 @@ function SidebarBody({
         </div>
       </div>
 
-      <div className="border-t border-hairline px-3 py-3">
+      <div className="border-t border-hairline px-3 py-2.5">
+        <div className="mb-2.5 flex items-center justify-between">
+          <span className="text-[10.5px] font-medium text-ink-600">Appearance</span>
+          <ThemeSwitch value={theme} onChange={setTheme} compact />
+        </div>
         <div className="flex items-center gap-2.5">
-          <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-white/[0.075] text-[11px] font-semibold text-ink-200">
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-badge text-[11px] font-semibold text-ink-200">
             {initial}
           </span>
           <div className="min-w-0 flex-1">
@@ -528,7 +579,11 @@ export function AppShell({
   onNewChat: () => void
   children: ReactNode
 }) {
+  const { signOut } = useAuth()
+  const { setTheme } = useTheme()
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [paletteOpen, setPaletteOpen] = useState(false)
   const [health, setHealth] = useState<Health | null>(null)
   const [healthError, setHealthError] = useState<string | null>(null)
 
@@ -546,24 +601,120 @@ export function AppShell({
     void refreshHealth()
   }, [refreshHealth])
 
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setPaletteOpen((open) => !open)
+        return
+      }
+      if (event.key === '[' && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        const target = event.target as HTMLElement | null
+        const tag = target?.tagName
+        if (
+          tag === 'INPUT' ||
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT' ||
+          target?.isContentEditable
+        ) {
+          return
+        }
+        event.preventDefault()
+        setSidebarOpen((open) => !open)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
+  const commands = useMemo<CommandItem[]>(() => {
+    const items: CommandItem[] = [
+      { id: 'action:new', label: 'New chat', group: 'Actions', hint: 'Start task', action: onNewChat },
+      {
+        id: 'nav:providers',
+        label: 'Open Providers',
+        group: 'Navigate',
+        hint: 'Models & fallbacks',
+        action: () => onNavigate('providers'),
+      },
+      {
+        id: 'nav:evals',
+        label: 'Open Evaluations',
+        group: 'Navigate',
+        hint: 'Suite reports',
+        action: () => onNavigate('evals'),
+      },
+      {
+        id: 'theme:light',
+        label: 'Switch to Light theme',
+        group: 'Appearance',
+        action: () => setTheme('light'),
+      },
+      {
+        id: 'theme:dark',
+        label: 'Switch to Dark theme',
+        group: 'Appearance',
+        action: () => setTheme('dark'),
+      },
+      {
+        id: 'theme:system',
+        label: 'Use System theme',
+        group: 'Appearance',
+        action: () => setTheme('system'),
+      },
+      {
+        id: 'action:sidebar',
+        label: sidebarOpen ? 'Hide sidebar' : 'Show sidebar',
+        group: 'View',
+        hint: '[',
+        action: () => setSidebarOpen((open) => !open),
+      },
+      {
+        id: 'action:signout',
+        label: 'Sign out',
+        group: 'Account',
+        action: () => void signOut(),
+      },
+    ]
+    for (const convo of conversations ?? []) {
+      items.push({
+        id: `convo:${convo.id}`,
+        label: convo.title,
+        group: 'Conversations',
+        hint: statusWord(convo.status),
+        action: () => onOpenConversation(convo.id),
+      })
+    }
+    return items
+  }, [conversations, onNewChat, onNavigate, onOpenConversation, setTheme, sidebarOpen, signOut])
+
+  const pageLabel =
+    current === 'providers'
+      ? 'Model providers'
+      : current === 'evals'
+        ? 'Evaluations'
+        : current === 'workflow'
+          ? 'Full record'
+          : null
+
   return (
-    <div className="h-full md:p-2.5">
-      <div className="flex h-full min-h-0 overflow-hidden bg-canvas md:rounded-[18px] md:border md:border-white/[0.09] md:shadow-float">
+    <div className="h-full bg-canvas">
+      <div className="flex h-full min-h-0 overflow-hidden bg-canvas">
         {mobileOpen && (
           <button
             type="button"
             aria-label="Close navigation"
             onClick={() => setMobileOpen(false)}
             tabIndex={-1}
-            className="fixed inset-0 z-30 cursor-default bg-black/45 backdrop-blur-[2px] md:hidden"
+            className="fixed inset-0 z-30 cursor-default bg-scrim backdrop-blur-[2px] md:hidden"
           />
         )}
 
         <aside
           aria-label="Conversations and workspace"
-          className={`material fixed inset-y-0 left-0 z-40 flex w-[292px] flex-col rounded-r-[22px] border-r border-hairline shadow-float transition-[transform,opacity] duration-200 ease-out md:static md:z-auto md:w-[272px] md:shrink-0 md:translate-x-0 md:rounded-none md:border-r md:shadow-none ${
+          className={`material fixed inset-y-0 left-0 z-40 flex w-[min(292px,86vw)] flex-col rounded-r-panel border-r border-hairline shadow-float transition-[transform,opacity] duration-200 ease-out md:static md:z-auto md:w-[264px] md:shrink-0 md:translate-x-0 md:rounded-none md:border-r md:shadow-none ${
             mobileOpen ? 'visible translate-x-0 opacity-100' : 'invisible -translate-x-full opacity-0'
-          } md:visible md:opacity-100`}
+          } ${sidebarOpen ? 'md:flex md:visible md:opacity-100' : 'md:hidden'}`}
         >
           <SidebarBody
             current={current}
@@ -588,21 +739,26 @@ export function AppShell({
             health={health}
             healthError={healthError}
             onRefreshHealth={() => void refreshHealth()}
+            onOpenCommandPalette={() => {
+              setMobileOpen(false)
+              setPaletteOpen(true)
+            }}
+            onHideSidebar={() => setSidebarOpen(false)}
             onClose={() => setMobileOpen(false)}
           />
         </aside>
 
-        <div className="flex min-w-0 flex-1 flex-col">
-          <div className="material flex h-14 items-center justify-between gap-3 border-b border-hairline px-3 md:hidden">
+        <div className="relative flex min-w-0 flex-1 flex-col">
+          <div className="material flex h-12 items-center justify-between gap-3 border-b border-hairline px-3 md:hidden">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
               aria-label="Open navigation"
-              className="flex size-10 cursor-pointer items-center justify-center rounded-full text-ink-300 transition-colors hover:bg-surface-hover hover:text-bone"
+              className="flex size-9 cursor-pointer items-center justify-center rounded-lg text-ink-300 transition-colors hover:bg-surface-hover hover:text-bone"
             >
               <MenuIcon />
             </button>
-            <span className="flex items-center gap-2 text-[15px] font-semibold tracking-[-0.01em] text-bone">
+            <span className="flex items-center gap-2 text-[14px] font-semibold tracking-[-0.01em] text-bone">
               <AuronMark size="sm" />
               Auron
             </span>
@@ -610,29 +766,72 @@ export function AppShell({
               type="button"
               onClick={onNewChat}
               aria-label="New chat"
-              className="flex size-10 cursor-pointer items-center justify-center rounded-full text-ink-300 transition-colors hover:bg-surface-hover hover:text-bone"
+              className="flex size-9 cursor-pointer items-center justify-center rounded-lg text-ink-300 transition-colors hover:bg-surface-hover hover:text-bone"
             >
               <PlusIcon />
             </button>
           </div>
 
           {current === 'dashboard' ? (
-            <div className="flex min-h-0 flex-1 flex-col">{children}</div>
+            <div className="relative flex min-h-0 flex-1 flex-col">
+              {!sidebarOpen && (
+                <button
+                  type="button"
+                  onClick={() => setSidebarOpen(true)}
+                  aria-label="Show sidebar"
+                  title="Show sidebar ([)"
+                  className="absolute left-3 top-3 z-20 hidden size-8 cursor-pointer items-center justify-center rounded-lg border border-hairline bg-surface text-ink-400 shadow-card transition-colors hover:border-hairline-strong hover:bg-surface-hover hover:text-bone md:flex"
+                >
+                  <SidebarIcon />
+                </button>
+              )}
+              {children}
+            </div>
           ) : (
-            <main className="chat-scroll min-h-0 flex-1 overflow-y-auto">
-              <div className="mx-auto w-full max-w-4xl px-5 py-8 sm:px-8 sm:py-10">
-                {children}
-              </div>
-              <footer className="mx-auto w-full max-w-4xl px-5 pb-7 sm:px-8">
-                <p className="border-t border-hairline pt-4 text-[10.5px] leading-relaxed text-ink-600">
-                  Generated content is AI-produced and may be inaccurate. Sources are
-                  retained for review.
-                </p>
-              </footer>
-            </main>
+            <div className="flex min-h-0 flex-1 flex-col">
+              <header className="hidden h-11 shrink-0 items-center justify-between border-b border-hairline bg-canvas/85 px-6 backdrop-blur-md md:flex">
+                <div className="flex items-center gap-2.5 text-[12px]">
+                  {!sidebarOpen && (
+                    <button
+                      type="button"
+                      onClick={() => setSidebarOpen(true)}
+                      aria-label="Show sidebar"
+                      title="Show sidebar ([)"
+                      className="flex size-7 cursor-pointer items-center justify-center rounded-md border border-hairline bg-surface text-ink-400 transition-colors hover:border-hairline-strong hover:bg-surface-hover hover:text-bone"
+                    >
+                      <SidebarIcon />
+                    </button>
+                  )}
+                  <span className="text-ink-500">Auron</span>
+                  <span className="text-ink-600">/</span>
+                  <span className="font-medium text-bone">{pageLabel}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPaletteOpen(true)}
+                  className="flex cursor-pointer items-center gap-2 rounded-md border border-hairline bg-surface-subtle px-2 py-1 text-[11px] text-ink-500 transition-colors hover:border-hairline-strong hover:text-bone"
+                >
+                  <span>Command</span>
+                  <kbd className="kbd">⌘K</kbd>
+                </button>
+              </header>
+              <main className="chat-scroll min-h-0 flex-1 overflow-y-auto">
+                <div className="mx-auto w-full max-w-4xl px-5 py-8 sm:px-8 sm:py-10">
+                  {children}
+                </div>
+                <footer className="mx-auto w-full max-w-4xl px-5 pb-7 sm:px-8">
+                  <p className="border-t border-hairline pt-4 text-[10.5px] leading-relaxed text-ink-600">
+                    Generated content is AI-produced and may be inaccurate. Sources are
+                    retained for review.
+                  </p>
+                </footer>
+              </main>
+            </div>
           )}
         </div>
       </div>
+
+      <CommandPalette open={paletteOpen} items={commands} onClose={() => setPaletteOpen(false)} />
     </div>
   )
 }

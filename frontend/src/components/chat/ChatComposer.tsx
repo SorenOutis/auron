@@ -65,7 +65,7 @@ export function ChatComposer({
           </p>
         )}
 
-        <div className="rounded-composer border border-white/[0.1] bg-[#1e1c19] shadow-composer transition-[border-color,box-shadow] duration-200 focus-within:border-white/[0.17] focus-within:shadow-[0_20px_60px_rgba(0,0,0,0.45),0_0_0_3px_rgba(232,114,76,0.08)]">
+        <div className="rounded-composer border border-hairline-strong bg-panel-raised shadow-composer transition-[border-color,box-shadow] duration-150 focus-within:border-ember/45 focus-within:ring-2 focus-within:ring-ember/15">
           <label htmlFor="chat-composer" className="sr-only">
             Message Auron
           </label>
@@ -87,14 +87,22 @@ export function ChatComposer({
           />
 
           <div className="flex items-center justify-between gap-3 px-2.5 pb-2 pl-4">
-            <span id="composer-note" className="text-[10.5px] text-ink-600">
-              {note ?? 'Enter to send · Shift+Enter for a new line'}
+            <span id="composer-note" className="flex items-center gap-1.5 text-[10.5px] text-ink-600">
+              {note ?? (
+                <>
+                  <kbd className="kbd">↵</kbd>
+                  <span>Send</span>
+                  <span aria-hidden="true">·</span>
+                  <kbd className="kbd">⇧↵</kbd>
+                  <span>New line</span>
+                </>
+              )}
             </span>
             <button
               type="submit"
               disabled={!canSend}
               aria-label="Send message"
-              className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-ember text-[#1c0e09] shadow-[0_1px_0_rgba(255,255,255,0.22)_inset] transition-all duration-200 hover:bg-[#f07c55] active:scale-95 disabled:cursor-not-allowed disabled:bg-white/[0.07] disabled:text-ink-600 disabled:shadow-none sm:size-8"
+              className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-ember text-ember-ink shadow-[0_1px_0_rgba(255,255,255,0.18)_inset] transition-all duration-150 hover:bg-ember-hover active:scale-95 disabled:cursor-not-allowed disabled:bg-badge disabled:text-ink-600 disabled:shadow-none sm:size-8"
             >
               <svg
                 viewBox="0 0 20 20"

@@ -12,12 +12,13 @@ try Ollama" is how a bad API key silently becomes a 40-minute local inference ru
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Literal, Protocol, TypedDict, runtime_checkable
+from typing import Any, Literal, Protocol, TypedDict, runtime_checkable
 
 import httpx
 from pydantic import BaseModel
@@ -287,6 +288,25 @@ class StructuredProbeResult:
     reason: str | None = None
 
 
+_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.S | re.I)
+
+
+def extract_json_object(text: str) -> Any:
+    """Extract a JSON object from a model reply, tolerating think blocks and code fences."""
+    candidate = _THINK_BLOCK_RE.sub("", text).strip()
+    if candidate.startswith("```"):
+        candidate = re.sub(r"^```(?:json)?\s*", "", candidate)
+        candidate = re.sub(r"\s*```$", "", candidate)
+    try:
+        return json.loads(candidate)
+    except json.JSONDecodeError:
+        start = candidate.find("{")
+        end = candidate.rfind("}")
+        if start == -1 or end <= start:
+            raise
+        return json.loads(candidate[start : end + 1])
+
+
 async def verify_structured_output(provider: ModelProvider) -> StructuredProbeResult:
     """Round-trip a real schema. Records the result and explains any failure.
 
@@ -299,14 +319,25 @@ async def verify_structured_output(provider: ModelProvider) -> StructuredProbeRe
             [
                 {
                     "role": "user",
-                    "content": 'Reply with the JSON object {"ok": true, "note": "probe"}.',
+                    "content": 'Reply with ONLY the JSON object {"ok": true, "note": "probe"}.',
                 }
             ],
             schema=StructuredOutputProbe,
             temperature=0.0,
-            max_tokens=64,
+            # Generous headroom for reasoning/thinking models that spend internal tokens
+            # before emitting the final JSON content; non-reasoning models still stop early.
+            max_tokens=1024,
         )
-        parsed = StructuredOutputProbe.model_validate(json.loads(response.text))
+        if not (response.text or "").strip():
+            provider.structured_output_verified = False
+            return StructuredProbeResult(
+                verified=False,
+                reason=(
+                    "the model returned empty content "
+                    "(it may have exhausted max_tokens reasoning)"
+                ),
+            )
+        parsed = StructuredOutputProbe.model_validate(extract_json_object(response.text))
         provider.structured_output_verified = parsed.ok is True
         if provider.structured_output_verified:
             return StructuredProbeResult(verified=True)

@@ -302,7 +302,7 @@ export function WorkflowPage({
         </div>
 
         <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-[11px] text-ink-500">
-          <span className="inline-flex items-center gap-2 rounded-full bg-white/[0.05] px-2.5 py-1">
+          <span className="inline-flex items-center gap-2 rounded-md bg-badge px-2.5 py-1">
             <span className={`glyph ${status.glyph}`} aria-hidden="true" />
             <span className={status.tone}>{status.label}</span>
           </span>
@@ -376,7 +376,7 @@ export function WorkflowPage({
             </p>
 
             {draftHash !== null && (
-              <details className="mt-3 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3 py-2">
+              <details className="mt-3 rounded-lg border border-hairline bg-surface-subtle px-3 py-2">
                 <summary className="cursor-pointer text-[11px] font-medium text-ink-400">
                   The draft this decision covers
                   <span className="ml-2 font-mono text-[10px] font-normal text-ink-600">
@@ -391,7 +391,7 @@ export function WorkflowPage({
                   </p>
                 )}
                 {draftExcerpt !== null && (
-                  <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-black/20 p-2.5 text-[11px] leading-relaxed text-ink-400">
+                  <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-evidence p-2.5 text-[11px] leading-relaxed text-ink-400">
                     {draftExcerpt}
                   </pre>
                 )}
@@ -466,7 +466,7 @@ export function WorkflowPage({
           <AgentActivity items={timeline} live={active} />
 
           {events.length > 0 && (
-            <details className="rounded-card border border-hairline bg-white/[0.018] px-4 py-3">
+            <details className="rounded-card border border-hairline bg-surface-subtle px-4 py-3">
               <summary className="cursor-pointer text-[11.5px] font-medium text-ink-500 hover:text-ink-300">
                 Event log · {events.length}
               </summary>
@@ -570,7 +570,7 @@ export function WorkflowPage({
               </p>
               <ol
                 aria-label={`Changes in revision round ${revisionDiff.to_round}`}
-                className="mt-2 overflow-hidden rounded-lg border border-white/[0.07] bg-black/20"
+                className="mt-2 overflow-hidden rounded-lg border border-hairline bg-evidence"
               >
                 {revisionDiff.lines.map((line, index) => (
                   <li
@@ -771,7 +771,7 @@ export function WorkflowPage({
                 return (
                   <tr
                     key={entry.id}
-                    className={`border-b border-hairline ${current ? 'bg-ink-900/40' : ''}`}
+                    className={`border-b border-hairline ${current ? 'bg-surface-active' : ''}`}
                   >
                     <td className="py-2.5 pr-4 font-mono text-[12px] text-bone">
                       {entry.run_number}

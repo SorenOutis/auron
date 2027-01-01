@@ -48,7 +48,7 @@ function DocumentPreview({
   run: RunDetail
 }) {
   return (
-    <div className="chat-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain bg-[#2a2825] p-3">
+    <div className="chat-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain bg-paper-backdrop p-3">
       <article className="document-paper mx-auto bg-[#fbf8f2] px-5 py-6 shadow-float">
         <p className="text-[8.5px] font-semibold uppercase tracking-[0.12em] text-[#a8492f]">
           Auron · run {run.run_number}
@@ -135,7 +135,7 @@ function SpreadsheetPreview({ workflow, run }: { workflow: WorkflowDetail; run: 
   const table = tables[sheet]
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-[#2a2825] p-3">
+    <div className="flex min-h-0 flex-1 flex-col bg-paper-backdrop p-3">
       <div className="flex shrink-0 items-end gap-0.5 overflow-x-auto rounded-t-md bg-[#e9e3d9] px-1.5 pt-1">
         {SHEETS.map((item) => (
           <button

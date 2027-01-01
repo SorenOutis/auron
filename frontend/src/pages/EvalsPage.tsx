@@ -22,7 +22,7 @@ function fmt(value: number | null | undefined, suffix = ''): string {
 
 function Metric({ label, value, detail }: { label: string; value: string; detail?: string }) {
   return (
-    <div className="px-4 py-4 sm:border-l sm:border-hairline sm:px-5 sm:first:border-l-0 sm:first:pl-0">
+    <div className="px-4 py-4 sm:border-l sm:border-hairline sm:px-5 sm:first:border-l-0">
       <p className="text-[10.5px] font-medium text-ink-500">{label}</p>
       <p className="mt-1.5 text-[19px] font-semibold tracking-[-0.02em] tabular-nums text-bone">
         {value}
@@ -39,16 +39,30 @@ function TaskRow({ result }: { result: EvalTaskResult }) {
   const [open, setOpen] = useState(false)
   const failed = result.items.filter((item) => !item.passed)
 
+  const barColor = result.passed_expectations
+    ? 'bg-moss'
+    : result.status === 'failed'
+      ? 'bg-rust'
+      : 'bg-ochre'
+
   return (
-    <li className="border-t border-hairline px-4 py-3 first:border-t-0">
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+    <li className="border-t border-hairline px-4 py-3 transition-colors first:border-t-0 hover:bg-surface-hover/50">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className={`glyph ${tone.glyph}`} aria-hidden="true" />
         <span className="font-mono text-[11.5px] text-ink-200">{result.task_id}</span>
         <span className={`text-[11px] font-medium ${tone.tone}`}>{tone.label}</span>
-        <span className="ml-auto text-[13px] font-semibold tabular-nums text-bone">
-          {result.score.toFixed(0)}
-          <span className="text-[10px] font-normal text-ink-600">/100</span>
-        </span>
+        <div className="ml-auto flex items-center gap-3">
+          <div className="hidden h-1.5 w-20 overflow-hidden rounded-full bg-badge sm:block">
+            <div
+              className={`h-full rounded-full ${barColor}`}
+              style={{ width: `${Math.max(0, Math.min(100, result.score))}%` }}
+            />
+          </div>
+          <span className="text-[13px] font-semibold tabular-nums text-bone">
+            {result.score.toFixed(0)}
+            <span className="text-[10px] font-normal text-ink-600">/100</span>
+          </span>
+        </div>
       </div>
 
       <p className="mt-1 pl-[18px] text-[10.5px] text-ink-600">
@@ -57,7 +71,7 @@ function TaskRow({ result }: { result: EvalTaskResult }) {
       </p>
 
       {failed.length > 0 && (
-        <div className="mt-2 rounded-lg border border-hairline bg-black/10 px-3 py-2">
+        <div className="mt-2 rounded-lg border border-hairline bg-evidence px-3 py-2">
           <button
             type="button"
             onClick={() => setOpen((value) => !value)}
@@ -169,7 +183,7 @@ export function EvalsPage() {
       {!loading && reports.length === 0 && (
         <section className="panel mt-7 p-5">
           <p className="text-[13px] text-ink-400">No evaluation has been run yet.</p>
-          <p className="mt-3 rounded-lg border border-hairline bg-black/20 px-3 py-2 font-mono text-[11px] text-ink-500">
+          <p className="mt-3 rounded-lg border border-hairline bg-evidence px-3 py-2 font-mono text-[11px] text-ink-500">
             cd backend &amp;&amp; uv run python -m app.eval.cli --label baseline
           </p>
         </section>
@@ -179,7 +193,7 @@ export function EvalsPage() {
         <>
           <nav
             aria-label="Stored reports"
-            className="mt-7 inline-flex max-w-full flex-wrap gap-1 rounded-full border border-hairline bg-black/20 p-1"
+            className="mt-7 inline-flex max-w-full flex-wrap gap-1 rounded-lg border border-hairline bg-surface-subtle p-1"
           >
             {reports.map((item) => (
               <button
@@ -187,10 +201,10 @@ export function EvalsPage() {
                 type="button"
                 onClick={() => void openReport(item.id)}
                 aria-current={report?.id === item.id ? 'true' : undefined}
-                className={`cursor-pointer rounded-full px-3 py-1.5 text-[11.5px] font-medium transition-colors duration-150 ${
+                className={`cursor-pointer rounded-md px-3 py-1.5 text-[11.5px] font-medium transition-colors duration-150 ${
                   report?.id === item.id
-                    ? 'bg-white/[0.11] text-bone shadow-sm'
-                    : 'text-ink-500 hover:bg-white/[0.05] hover:text-ink-200'
+                    ? 'bg-surface-active text-bone shadow-sm'
+                    : 'text-ink-500 hover:bg-surface-hover hover:text-ink-200'
                 }`}
               >
                 {item.label}
@@ -249,7 +263,7 @@ export function EvalsPage() {
                 <h2 id="tasks-heading" className="px-1 text-[11px] font-medium text-ink-500">
                   Tasks
                 </h2>
-                <ul className="mt-2 overflow-hidden rounded-card border border-hairline bg-white/[0.02]">
+                <ul className="mt-2 overflow-hidden rounded-card border border-hairline bg-surface">
                   {report.results.map((result) => (
                     <TaskRow key={result.task_id} result={result} />
                   ))}

@@ -328,7 +328,7 @@ export function DashboardPage({
               {conversationTitle ?? 'Conversation'}
             </h1>
             <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px] text-ink-600">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.05] px-2 py-0.5">
+              <span className="inline-flex items-center gap-1.5 rounded-md bg-badge px-2 py-0.5">
                 <span className={`glyph ${headerStatus.glyph}`} aria-hidden="true" />
                 <span className={headerStatus.tone}>{headerStatus.label}</span>
               </span>
@@ -514,7 +514,7 @@ export function DashboardPage({
           <aside
             id="conversation-details"
             aria-label="Sources and usage"
-            className="hidden w-[360px] shrink-0 border-l border-hairline bg-[#191714]/75 xl:flex xl:min-h-0 xl:flex-col"
+            className="hidden w-[360px] shrink-0 border-l border-hairline bg-canvas-subtle xl:flex xl:min-h-0 xl:flex-col"
           >
             <ConversationInspector
               runs={orderedRuns}
@@ -531,7 +531,7 @@ export function DashboardPage({
           (preview.kind === 'source' || (workflow !== null && monitor.run !== null)) && (
             <aside
               aria-label={preview.kind === 'source' ? 'Source preview' : 'Document preview'}
-              className="hidden w-[360px] shrink-0 border-l border-hairline bg-[#191714]/75 xl:flex xl:min-h-0 xl:flex-col"
+              className="hidden w-[360px] shrink-0 border-l border-hairline bg-canvas-subtle xl:flex xl:min-h-0 xl:flex-col"
             >
               {preview.kind === 'source' ? (
                 <SourcePreview source={preview.source} onClose={() => setPreview(null)} />

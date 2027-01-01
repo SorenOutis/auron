@@ -5,7 +5,7 @@ export function UserTurn({ text, at }: { text: string; at?: string | null }) {
   return (
     <article className="turn-in flex justify-end" aria-label="Your message">
       <div className="max-w-[86%] sm:max-w-[76%]">
-        <div className="rounded-[20px] rounded-br-[7px] bg-[#322b25] px-4 py-2.5 ring-1 ring-inset ring-white/[0.045]">
+        <div className="rounded-panel border border-hairline bg-user-bubble px-4 py-2.5">
           <p className="whitespace-pre-wrap text-[14.5px] leading-[1.55] text-bone">{text}</p>
         </div>
         {at !== undefined && at !== null && (
@@ -37,20 +37,21 @@ export function ThinkingTurn({ label = 'Starting' }: { label?: string }) {
   return (
     <article className="turn-in flex gap-3 sm:gap-3.5" aria-label="Auron is working">
       <AuronMark />
-      <div className="min-w-0 flex-1 pt-0.5">
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-          <span className="text-[13.5px] font-semibold leading-none text-bone">Auron</span>
-          <span className="inline-flex items-center rounded-full bg-white/[0.055] px-2 py-0.5 text-[10.5px] font-medium text-ink-400">
-            {label}
+      <div className="min-w-0 flex-1 overflow-hidden rounded-card border border-ember/25 bg-surface shadow-card">
+        <div className="flex flex-wrap items-center gap-2.5 px-3.5 py-2.5">
+          <span
+            aria-hidden="true"
+            className="flex size-5 shrink-0 items-center justify-center rounded-md bg-ember-tint text-ember"
+          >
+            <span className="size-1.5 rounded-full bg-ember marker-live" />
           </span>
-          <TypingDots label="Working" />
+          <span className="think-shimmer text-[12.5px] font-medium">{label}</span>
+          <span className="ml-auto">
+            <TypingDots label="Working" />
+          </span>
         </div>
-        <p className="mt-2 max-w-[58ch] text-[13px] leading-relaxed text-ink-500">
-          Planning the task, then retrieving sources, writing a draft, and checking the
-          claims.
-        </p>
-        <div className="mt-3 h-1 w-full max-w-sm overflow-hidden rounded-full bg-white/[0.055]">
-          <div className="bar-sweep h-full w-1/4 rounded-full bg-ember/70" />
+        <div className="h-0.5 w-full overflow-hidden bg-badge">
+          <div className="bar-sweep h-full w-1/4 rounded-full bg-ember/75" />
         </div>
       </div>
     </article>

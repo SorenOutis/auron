@@ -4,34 +4,29 @@ import type { ProviderConfig } from '../../lib/api'
 type SuggestionKind = 'research' | 'draft' | 'verify' | 'compare'
 
 const SUGGESTIONS: {
-  label: string
   kind: SuggestionKind
   title: string
   prompt: string
 }[] = [
   {
-    label: 'Research',
     kind: 'research',
     title: 'Explain a question',
     prompt:
       "Explain nitrate levels in Riverdale's water supply and what drives them. Cite the sources you use.",
   },
   {
-    label: 'Draft',
     kind: 'draft',
     title: 'Write a briefing',
     prompt:
       'Draft a one-page briefing on how small teams should evaluate an AI model before adopting it.',
   },
   {
-    label: 'Verify',
     kind: 'verify',
     title: 'Check a claim',
     prompt:
       'Find sources that support or contradict the claim that remote work raises productivity for software teams.',
   },
   {
-    label: 'Compare',
     kind: 'compare',
     title: 'Compare options',
     prompt:
@@ -92,97 +87,80 @@ export function Welcome({
   onPick: (prompt: string) => void
   onManageProviders: () => void
 }) {
+  const providerFailed = provider !== undefined && provider.last_test_ok === false
+
   return (
-    <div className="py-4 sm:py-6">
-      <div className="hidden items-center gap-3 sm:flex">
-        <AuronMark size="lg" />
-        <div>
-          <p className="text-[11px] font-medium text-ember-soft">Auron</p>
-          <p className="mt-0.5 text-[11px] text-ink-600">Multi-agent workflow</p>
-        </div>
-      </div>
+    <div className="py-8 sm:py-12">
+      <div className="flex flex-col items-start gap-3.5">
+        <AuronMark size="md" />
+        <h1 className="text-[26px] font-semibold leading-tight tracking-[-0.03em] text-bone sm:text-[30px]">
+          What should we work through?
+        </h1>
 
-      <h1 className="mt-2 max-w-[19ch] text-[34px] font-semibold leading-[1.04] tracking-[-0.04em] text-bone sm:mt-5 sm:text-[44px]">
-        What should we work through?
-      </h1>
-      <p className="mt-3.5 max-w-[54ch] text-[14px] leading-[1.6] text-ink-400">
-        Ask a question and Auron plans the work, retrieves sources, writes an answer, and
-        checks its own claims. Every claim keeps its source, and every run stays in the
-        sidebar.
-      </p>
+        {provider !== undefined && !providerFailed && (
+          <button
+            type="button"
+            onClick={onManageProviders}
+            className="inline-flex max-w-full cursor-pointer items-center gap-2 rounded-lg border border-hairline bg-surface-subtle px-2.5 py-1 text-[11.5px] text-ink-500 transition-colors hover:border-hairline-strong hover:text-bone"
+          >
+            <span className="glyph glyph-ok" aria-hidden="true" />
+            <span className="font-medium text-ink-200">{provider.display_name}</span>
+            <span className="truncate font-mono text-[10.5px] text-ink-600">
+              {provider.model_name}
+            </span>
+          </button>
+        )}
 
-      {provider !== undefined && (
-        <p className="mt-5 inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-full border border-hairline bg-white/[0.03] px-3 py-1.5 text-[11px] text-ink-500">
-          <span
-            className={`glyph ${provider.last_test_ok === false ? 'glyph-warn' : 'glyph-ok'}`}
-            aria-hidden="true"
-          />
-          <span>Working through</span>
-          <span className="font-medium text-ink-200">{provider.display_name}</span>
-          <span className="text-ink-600">
-            · <span className="hidden sm:inline">{provider.provider_type} · </span>
-            <span className="font-mono text-[10.5px]">{provider.model_name}</span>
-          </span>
-        </p>
-      )}
-
-      {provider !== undefined && provider.last_test_ok === false && (
-        // A run cannot start through a provider whose last test failed. Saying so here
-        // is cheaper than letting the reader write a question and watch it fail.
-        <div className="mt-4 flex items-start gap-3 rounded-card border border-ochre/20 bg-ochre/[0.055] p-3.5">
-          <span className="mt-1.5 glyph glyph-warn" aria-hidden="true" />
-          <div>
-            <p className="text-[12px] leading-relaxed text-ink-300">
-              The last connection test for {provider.display_name} failed, so a run may not
-              start.
-            </p>
-            <button type="button" onClick={onManageProviders} className="btn mt-2.5">
+        {providerFailed && (
+          <div className="flex w-full flex-wrap items-center justify-between gap-3 rounded-card border border-ochre/25 bg-ochre/[0.06] px-3.5 py-2.5">
+            <span className="flex min-w-0 items-center gap-2 text-[12px] text-ink-300">
+              <span className="glyph glyph-warn" aria-hidden="true" />
+              <span className="truncate">
+                Last connection test for {provider.display_name} failed.
+              </span>
+            </span>
+            <button type="button" onClick={onManageProviders} className="btn shrink-0">
               Check provider
             </button>
           </div>
-        </div>
-      )}
+        )}
 
-      <div className="mt-6 grid gap-2.5 sm:grid-cols-2">
+        {providersLoaded && provider === undefined && (
+          <div className="flex w-full flex-wrap items-center justify-between gap-3 rounded-card border border-ochre/25 bg-ochre/[0.06] px-3.5 py-2.5">
+            <span className="flex min-w-0 items-center gap-2 text-[12px] text-ink-300">
+              <span className="glyph glyph-warn" aria-hidden="true" />
+              <span>No provider is configured yet.</span>
+            </span>
+            <button type="button" onClick={onManageProviders} className="btn shrink-0">
+              Add provider
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div className="mt-7 grid gap-2 sm:grid-cols-2">
         {SUGGESTIONS.map((suggestion) => (
           <button
-            key={suggestion.label}
+            key={suggestion.title}
             type="button"
             onClick={() => onPick(suggestion.prompt)}
-            className="group cursor-pointer rounded-[16px] border border-hairline bg-white/[0.028] p-3.5 text-left transition-all duration-200 hover:border-hairline-strong hover:bg-white/[0.055] hover:shadow-card motion-safe:hover:-translate-y-0.5"
+            className="group flex cursor-pointer items-center gap-3 rounded-card border border-hairline bg-surface px-3.5 py-3 text-left shadow-card transition-all duration-150 hover:border-hairline-strong hover:bg-surface-hover"
           >
-            <div className="flex items-center gap-2.5">
-              <span className="flex size-7 items-center justify-center rounded-[8px] bg-white/[0.06] text-ember-soft transition-colors group-hover:bg-ember/10">
-                <SuggestionIcon kind={suggestion.kind} />
-              </span>
-              <span className="text-[10.5px] font-medium tracking-[0.01em] text-ink-500">
-                {suggestion.label}
-              </span>
-            </div>
-            <span className="mt-2.5 block text-[13px] font-semibold text-ink-200 group-hover:text-bone">
+            <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-badge text-ember-soft transition-colors group-hover:bg-ember-tint">
+              <SuggestionIcon kind={suggestion.kind} />
+            </span>
+            <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink-200 group-hover:text-bone">
               {suggestion.title}
             </span>
-            <span className="mt-1 line-clamp-2 block text-[11px] leading-relaxed text-ink-500">
-              {suggestion.prompt}
+            <span
+              aria-hidden="true"
+              className="text-[12px] text-ink-600 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-bone"
+            >
+              →
             </span>
           </button>
         ))}
       </div>
-
-      {providersLoaded && provider === undefined && (
-        <div className="mt-8 flex items-start gap-3 rounded-card border border-ochre/20 bg-ochre/[0.055] p-4">
-          <span className="mt-1.5 glyph glyph-warn" aria-hidden="true" />
-          <div>
-            <p className="text-[12.5px] leading-relaxed text-ink-300">
-              No provider is configured yet. Auron needs an OpenAI-compatible endpoint or a
-              local Ollama runtime before a task can run.
-            </p>
-            <button type="button" onClick={onManageProviders} className="btn mt-2.5">
-              Add provider
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   )
 }

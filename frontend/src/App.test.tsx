@@ -568,4 +568,19 @@ describe('DashboardPage', () => {
     expect(await screen.findByText(/No conversations match/)).toBeTruthy()
     expect(screen.queryByRole('button', { name: /^Computer networking/ })).toBeNull()
   })
+
+  it('toggles the desktop sidebar with the hide and show buttons', async () => {
+    mockedApi.me.mockResolvedValue(USER)
+    mockedApi.listWorkflows.mockResolvedValue({ items: [WORKFLOW], next_cursor: null })
+
+    render(<App />)
+
+    const hideButton = await screen.findByRole('button', { name: 'Hide sidebar' })
+    fireEvent.click(hideButton)
+
+    const showButton = await screen.findByRole('button', { name: 'Show sidebar' })
+    fireEvent.click(showButton)
+
+    expect(await screen.findByRole('button', { name: 'Hide sidebar' })).toBeTruthy()
+  })
 })

@@ -41,7 +41,7 @@ export function SourceList({
               type="button"
               onClick={() => onPreview(source)}
               aria-label={`Preview ${source.source_id}: ${source.title}`}
-              className="group/source flex w-full items-start gap-2.5 rounded-xl border border-hairline bg-white/[0.022] px-2.5 py-2 text-left transition-colors duration-150 hover:border-hairline-strong hover:bg-white/[0.05]"
+              className="group/source flex w-full items-start gap-2.5 rounded-xl border border-hairline bg-surface-subtle px-2.5 py-2 text-left transition-colors duration-150 hover:border-hairline-strong hover:bg-surface-hover"
             >
               <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-[6px] bg-ember/10 font-mono text-[9.5px] text-ember-soft">
                 {source.source_id}

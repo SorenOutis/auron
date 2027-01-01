@@ -19,7 +19,7 @@ function CloseIcon() {
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-xl border border-hairline bg-white/[0.02] p-3">
+    <div className="rounded-lg border border-hairline bg-surface p-3">
       <dt className="text-[9.5px] font-semibold uppercase tracking-[0.07em] text-ink-600">
         {label}
       </dt>
@@ -77,7 +77,7 @@ export function ConversationInspector({
           type="button"
           onClick={onClose}
           aria-label="Close sources and usage"
-          className="flex size-9 items-center justify-center rounded-full text-ink-500 transition-colors hover:bg-white/[0.07] hover:text-bone sm:size-8"
+          className="flex size-9 items-center justify-center rounded-lg text-ink-500 transition-colors hover:bg-surface-hover hover:text-bone sm:size-8"
         >
           <CloseIcon />
         </button>
@@ -137,7 +137,7 @@ export function ConversationInspector({
                   <button
                     type="button"
                     onClick={() => onPreviewSource(source)}
-                    className="group flex w-full cursor-pointer items-start gap-2.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-white/[0.04]"
+                    className="group flex w-full cursor-pointer items-start gap-2.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-surface-hover"
                   >
                     <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-[6px] bg-ember/10 font-mono text-[9.5px] text-ember-soft">
                       {source.source_id}

@@ -36,7 +36,7 @@ export function ExportLinks({ runId }: { runId: string }) {
       {GROUPS.map((group) => (
         <div
           key={group.label}
-          className="rounded-xl border border-hairline bg-white/[0.02] p-3.5"
+          className="rounded-xl border border-hairline bg-surface-subtle p-3.5"
         >
           <dt className="text-[10px] font-semibold uppercase tracking-[0.07em] text-ink-600">
             {group.label}
@@ -47,7 +47,7 @@ export function ExportLinks({ runId }: { runId: string }) {
                 <a
                   key={link.format}
                   href={api.exportUrl(runId, link.format)}
-                  className="inline-flex h-7 items-center gap-1 rounded-full border border-hairline bg-white/[0.04] px-2.5 text-[11.5px] font-medium text-ink-300 transition-colors hover:border-hairline-strong hover:bg-white/[0.08] hover:text-bone"
+                  className="inline-flex h-7 items-center gap-1 rounded-md border border-hairline bg-surface px-2.5 text-[11.5px] font-medium text-ink-300 transition-colors hover:border-hairline-strong hover:bg-surface-hover hover:text-bone"
                 >
                   {link.text}
                   {link.suffix !== null && (

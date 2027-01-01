@@ -2,6 +2,8 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 
 import { AuronMark } from '../../components/AuronMark'
+import { ThemeSwitch } from '../../components/ThemeSwitch'
+import { useTheme } from '../../lib/theme'
 import { describeError, useAuth } from './auth-context'
 
 const PIPELINE = [
@@ -12,6 +14,7 @@ const PIPELINE = [
 
 export function LoginPage() {
   const { signIn } = useAuth()
+  const { theme, setTheme } = useTheme()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -31,15 +34,10 @@ export function LoginPage() {
   }
 
   return (
-    <main className="relative min-h-full overflow-hidden">
-      <div
-        className="pointer-events-none absolute -right-40 -top-52 size-[560px] rounded-full bg-ember/[0.07] blur-[110px]"
-        aria-hidden="true"
-      />
-      <div
-        className="pointer-events-none absolute -bottom-64 -left-40 size-[520px] rounded-full bg-[#8b9dab]/[0.04] blur-[110px]"
-        aria-hidden="true"
-      />
+    <main className="relative min-h-full bg-canvas-subtle">
+      <div className="absolute right-5 top-5 z-10">
+        <ThemeSwitch value={theme} onChange={setTheme} compact />
+      </div>
 
       <div className="relative mx-auto grid min-h-screen max-w-6xl grid-cols-1 items-center gap-y-12 px-6 py-12 lg:grid-cols-[1fr_400px] lg:gap-x-20 lg:py-16">
         <section className="flex flex-col">
@@ -66,9 +64,9 @@ export function LoginPage() {
             {PIPELINE.map((item, index) => (
               <li
                 key={item.name}
-                className="flex items-start gap-3 rounded-[14px] border border-hairline bg-white/[0.025] px-4 py-3"
+                className="flex items-start gap-3 rounded-xl border border-hairline bg-surface px-4 py-3 shadow-card"
               >
-                <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-white/[0.055] font-mono text-[10px] text-ink-400">
+                <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md bg-badge font-mono text-[10px] tabular-nums text-ink-400">
                   {index + 1}
                 </span>
                 <span>
@@ -84,7 +82,7 @@ export function LoginPage() {
           </ol>
         </section>
 
-        <section className="rounded-[24px] border border-hairline bg-white/[0.035] p-6 shadow-float backdrop-blur-xl sm:p-8">
+        <section className="rounded-panel border border-hairline bg-surface p-6 shadow-float sm:p-8">
           <h2 className="text-[20px] font-semibold tracking-[-0.02em] text-bone">Sign in</h2>
           <p className="mt-1.5 text-[12px] leading-relaxed text-ink-500">
             Continue to your workspace.
