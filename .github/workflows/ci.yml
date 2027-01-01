@@ -109,3 +109,18 @@ jobs:
       - name: Typecheck and build
         working-directory: frontend
         run: npm run build
+
+  docker:
+    name: Docker (build images, validate compose)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Validate production Compose config
+        run: docker compose -f docker-compose.production.yml config --quiet
+
+      - name: Build backend image
+        run: docker build -t auron-backend:ci ./backend
+
+      - name: Build frontend image
+        run: docker build -t auron-frontend:ci ./frontend

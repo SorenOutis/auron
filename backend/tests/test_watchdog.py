@@ -80,3 +80,102 @@ async def test_the_watchdog_keeps_sweeping_until_cancelled(monkeypatch):
         return []
 
     await _run_until(lambda: passes >= 3, monkeypatch, clean)
+
+
+async def test_fail_stale_runs_batches_queries_and_stages_before_commit(monkeypatch):
+    import uuid
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+
+    from app.workflows.states import RunStatus
+
+    now = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+    old = now - timedelta(hours=2)
+
+    wf1_id, wf2_id = uuid.uuid4(), uuid.uuid4()
+    run1_id, run2_id = uuid.uuid4(), uuid.uuid4()
+
+    runs = [
+        SimpleNamespace(
+            id=run1_id,
+            workflow_id=wf1_id,
+            status=RunStatus.RESEARCHING.value,
+            started_at=old,
+            created_at=old,
+            error_code=None,
+            error_message=None,
+            completed_at=None,
+            checkpoint_json=None,
+        ),
+        SimpleNamespace(
+            id=run2_id,
+            workflow_id=wf2_id,
+            status=RunStatus.WRITING.value,
+            started_at=old,
+            created_at=old,
+            error_code=None,
+            error_message=None,
+            completed_at=None,
+            checkpoint_json=None,
+        ),
+    ]
+    workflows = [
+        SimpleNamespace(id=wf1_id, status=RunStatus.RESEARCHING.value),
+        SimpleNamespace(id=wf2_id, status=RunStatus.WRITING.value),
+    ]
+
+    order: list[str] = []
+
+    class FakeResult:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def scalars(self):
+            return SimpleNamespace(all=lambda: self._rows)
+
+        def all(self):
+            return self._rows
+
+    class FakeSession:
+        def __init__(self):
+            self.queries = 0
+
+        async def execute(self, statement):
+            self.queries += 1
+            if self.queries == 1:
+                return FakeResult(runs)
+            if self.queries in (2, 3):
+                return FakeResult([])
+            return FakeResult(workflows)
+
+        async def commit(self):
+            order.append("commit")
+
+    class FakeRecorder:
+        def __init__(self, session, run_id):
+            self.run_id = run_id
+
+        async def stage(self, event_type, **kwargs):
+            order.append(f"stage:{self.run_id}")
+            return SimpleNamespace(id=self.run_id)
+
+        def publish(self, event):
+            order.append(f"publish:{event.id}")
+
+    monkeypatch.setattr(watchdog, "EventRecorder", FakeRecorder)
+
+    session = FakeSession()
+    touched = await watchdog.fail_stale_runs(session, stale_after_seconds=1800, now=now)
+
+    assert touched == [run1_id, run2_id]
+    # 1 candidate runs + 2 batched activity queries + 1 batched workflow query = 4 total
+    assert session.queries == 4
+    assert all(r.status == RunStatus.FAILED.value for r in runs)
+    assert all(w.status == RunStatus.FAILED.value for w in workflows)
+    assert order == [
+        f"stage:{run1_id}",
+        f"stage:{run2_id}",
+        "commit",
+        f"publish:{run1_id}",
+        f"publish:{run2_id}",
+    ]

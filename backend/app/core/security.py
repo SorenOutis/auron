@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import secrets
 import uuid
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 
 import jwt
@@ -21,6 +22,9 @@ SESSION_COOKIE = "auron_session"
 
 _hasher = PasswordHasher()
 
+# Computed once so unknown-email lookups spend the same Argon2 work as real ones.
+_DUMMY_HASH: str = _hasher.hash("auron-timing-dummy-password")
+
 # Development fallback only. Production is blocked from starting without an explicit
 # AURON_JWT_SECRET by Settings.validate_for_startup().
 _DEV_SECRET = secrets.token_urlsafe(48)
@@ -30,9 +34,11 @@ def hash_password(password: str) -> str:
     return _hasher.hash(password)
 
 
-def verify_password(password_hash: str, password: str) -> bool:
-    """Constant-time verification that treats a malformed hash as a failed login."""
+def verify_password(password_hash: str | None, password: str) -> bool:
+    """Constant-time verification that treats a missing or malformed hash as a failed login."""
     if not password_hash:
+        with suppress(VerificationError, InvalidHashError):
+            _hasher.verify(_DUMMY_HASH, password)
         return False
     try:
         return _hasher.verify(password_hash, password)

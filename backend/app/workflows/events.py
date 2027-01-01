@@ -65,13 +65,14 @@ class EventBus:
         return subscriber
 
     def unsubscribe(self, run_id: str, subscriber: Subscriber) -> None:
-        subscribers = self._subscribers.get(str(run_id))
+        key = str(run_id)
+        subscribers = self._subscribers.get(key)
         if subscribers is None:
             return
         subscribers.discard(subscriber)
         if not subscribers:
             # Do not leak an empty set per finished run; the dict is long-lived.
-            self._subscribers.pop(run_id, None)
+            self._subscribers.pop(key, None)
 
     def publish(self, run_id: str, payload: dict[str, Any]) -> None:
         for subscriber in list(self._subscribers.get(str(run_id), ())):

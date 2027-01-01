@@ -105,8 +105,10 @@ def settings_obj() -> Settings:
 async def client(
     db_session: AsyncSession, user: User, settings_obj: Settings
 ) -> AsyncIterator[AsyncClient]:
+    from app.api.routes import auth as auth_route
     from app.api.routes import providers as providers_route
 
+    auth_route.login_limiter.reset()
     providers_route.test_limiter.reset()
 
     app = create_app(settings_obj, seed=False)

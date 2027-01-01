@@ -689,4 +689,70 @@ describe('WorkflowPage', () => {
     expect(screen.queryByText('Approval required')).toBeNull()
   })
 
+  it('reloads events and resubscribes when the stream requests resync', async () => {
+    const activeRun: RunDetail = {
+      ...RUN,
+      status: 'researching',
+      completed_at: null,
+    }
+    const activeWorkflow: WorkflowDetail = {
+      ...WORKFLOW,
+      status: 'researching',
+      runs: [{ ...WORKFLOW.runs[0], status: 'researching', completed_at: null }],
+    }
+    mockedApi.getWorkflow.mockResolvedValue(activeWorkflow)
+    mockedApi.getRun.mockResolvedValue(activeRun)
+    mockedApi.getRunEvents.mockResolvedValue([EVENT])
+
+    let captured: RunStreamHandlers | null = null
+    mockedSubscribe.mockImplementation((_id, handlers) => {
+      captured = handlers
+      return () => {}
+    })
+
+    render(<WorkflowPage workflowId="w1" />)
+
+    await waitFor(() => expect(captured).not.toBeNull())
+    const eventsBefore = mockedApi.getRunEvents.mock.calls.length
+    const subscribeBefore = mockedSubscribe.mock.calls.length
+
+    captured!.onResync?.()
+
+    await waitFor(() => {
+      expect(mockedApi.getRunEvents.mock.calls.length).toBeGreaterThan(eventsBefore)
+      expect(mockedSubscribe.mock.calls.length).toBeGreaterThan(subscribeBefore)
+    })
+  })
+
+  it('keeps polling every 3 seconds while a run stays active', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const activeRun: RunDetail = {
+        ...RUN,
+        status: 'researching',
+        completed_at: null,
+      }
+      const activeWorkflow: WorkflowDetail = {
+        ...WORKFLOW,
+        status: 'researching',
+        runs: [{ ...WORKFLOW.runs[0], status: 'researching', completed_at: null }],
+      }
+      mockedApi.getWorkflow.mockResolvedValue(activeWorkflow)
+      mockedApi.getRun.mockResolvedValue(activeRun)
+      mockedApi.getRunEvents.mockResolvedValue([])
+
+      render(<WorkflowPage workflowId="w1" />)
+
+      await waitFor(() => expect(mockedApi.getWorkflow).toHaveBeenCalledTimes(1))
+
+      vi.advanceTimersByTime(3100)
+      await waitFor(() => expect(mockedApi.getWorkflow.mock.calls.length).toBeGreaterThanOrEqual(2))
+
+      vi.advanceTimersByTime(3100)
+      await waitFor(() => expect(mockedApi.getWorkflow.mock.calls.length).toBeGreaterThanOrEqual(3))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
 })
