@@ -227,3 +227,43 @@ def test_login_is_rate_limited(settings_obj: Settings):
 
     assert blocked.status_code == 429
     assert blocked.json()["error_code"] == "rate_limited"
+
+
+def test_stream_run_events_closes_session_before_streaming(
+    settings_obj: Settings, monkeypatch: pytest.MonkeyPatch
+):
+    from types import SimpleNamespace
+
+    from app.api.deps import get_current_user
+    from app.api.routes import runs as runs_route
+
+    class ClosingSession(FakeSession):
+        def __init__(self) -> None:
+            super().__init__()
+            self.closed = False
+
+        async def close(self) -> None:
+            self.closed = True
+
+    session = ClosingSession()
+    user = make_user()
+    run_id = uuid.uuid4()
+    seen: dict[str, bool] = {}
+
+    async def fake_get_run(_session, _user_id, _run_id):
+        return SimpleNamespace(id=_run_id)
+
+    async def fake_event_stream(*args, **kwargs):
+        seen["closed_before_stream"] = session.closed
+        yield ": ok\n\n"
+
+    monkeypatch.setattr(runs_route.service, "get_run", fake_get_run)
+    monkeypatch.setattr(runs_route, "_event_stream", fake_event_stream)
+
+    with client_for(session, settings_obj) as client:
+        client.app.dependency_overrides[get_current_user] = lambda: user
+        response = client.get(f"/api/runs/{run_id}/events")
+
+    assert response.status_code == 200
+    assert session.closed is True
+    assert seen["closed_before_stream"] is True

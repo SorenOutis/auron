@@ -76,6 +76,7 @@ jobs:
           uv run coverage report --include='app/services/workflows.py' -m
           uv run coverage report --fail-under=89
           uv run coverage report --include='app/workflows/engine.py' --fail-under=90
+          uv run coverage report --include='app/workflows/planning.py' --fail-under=90
           uv run coverage report --include='app/services/workflows.py' --fail-under=85
 
       - name: Verify the migration chain renders without a database

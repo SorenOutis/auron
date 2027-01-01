@@ -316,8 +316,10 @@ async def stream_run_events(
 ) -> StreamingResponse:
     """Server-sent events for one run, with replay on reconnect (plan 11.2)."""
     # Ownership is checked before the stream opens, so a 404 is an HTTP status rather
-    # than an empty stream that looks like a run with no events.
+    # than an empty stream that looks like a run with no events. Release the connection
+    # immediately so a long-lived SSE stream does not pin a pool slot.
     await service.get_run(session, user.id, run_id)
+    await session.close()
     cursor = _parse_cursor(last_event_id, after)
     return StreamingResponse(
         _event_stream(run_id, cursor, request=request, heartbeat_s=settings.sse_heartbeat_seconds),
