@@ -141,7 +141,7 @@ describe('ConversationInspector', () => {
   it('says a provider is missing rather than showing a blank section', () => {
     renderInspector({ provider: undefined })
 
-    expect(screen.getByText('No provider configured.')).toBeTruthy()
+    expect(screen.getByText('Platform-managed model')).toBeTruthy()
   })
 
   it('explains an empty source list instead of drawing an empty box', () => {

@@ -120,7 +120,11 @@ export function ConversationInspector({
             </div>
           ) : (
             <p className="mt-2 text-[11.5px] leading-relaxed text-ink-500">
-              {providersLoaded ? 'No provider configured.' : 'Checking the configured provider…'}
+              {tokensIn + tokensOut > 0
+                ? 'Platform-managed model'
+                : providersLoaded
+                  ? 'No provider configured.'
+                  : 'Checking the configured provider…'}
             </p>
           )}
         </section>

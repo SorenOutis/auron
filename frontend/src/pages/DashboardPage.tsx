@@ -51,6 +51,7 @@ export function DashboardPage({
 }) {
   const { user } = useAuth()
   const isStudent = user?.role === 'student'
+  const userInitial = (user?.name ?? user?.email ?? 'A').trim().charAt(0).toUpperCase() || 'A'
   const monitor = useRunMonitor(conversationId)
   const workflow = monitor.workflow
   const currentRunId = monitor.run?.id
@@ -541,7 +542,7 @@ export function DashboardPage({
 
           {conversationId === null && pendingPrompt !== null && (
             <div className="space-y-9">
-              <UserTurn text={pendingPrompt} />
+              <UserTurn text={pendingPrompt} initial={userInitial} />
               <ThinkingTurn />
             </div>
           )}
@@ -576,7 +577,7 @@ export function DashboardPage({
                     (turn.run_number === 1 ? workflow.objective || workflow.title : null)
                   return (
                     <Fragment key={turn.id}>
-                      {request !== null && <UserTurn text={request} at={turn.created_at} />}
+                      {request !== null && <UserTurn text={request} at={turn.created_at} initial={userInitial} />}
                       {detail !== null ? (
                         <AssistantTurn
                           workflow={workflow}
@@ -623,7 +624,7 @@ export function DashboardPage({
                 pendingPrompt !== null &&
                 !orderedRuns.some((turn) => turn.request_text === pendingPrompt) && (
                   <Fragment>
-                    <UserTurn text={pendingPrompt} />
+                    <UserTurn text={pendingPrompt} initial={userInitial} />
                     <ThinkingTurn label="Starting" />
                   </Fragment>
                 )}
