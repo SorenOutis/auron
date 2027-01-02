@@ -524,7 +524,7 @@ export function DashboardPage({
             <div className="my-auto">
               <Welcome
                 provider={provider}
-                providersLoaded={providers !== null}
+                providersLoaded={!isStudent && providers !== null}
                 onPick={(suggestion, suggestedMode, skillSlug) => {
                   setPrompt(suggestion)
                   if (suggestedMode !== undefined) setMode(suggestedMode)
