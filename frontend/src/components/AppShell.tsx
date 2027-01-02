@@ -26,6 +26,9 @@ export type View =
   | 'projects'
   | 'discovery'
   | 'library'
+  | 'writing'
+  | 'statistics'
+  | 'defense'
   | 'admin'
   | 'workflow'
 
@@ -40,6 +43,9 @@ const NAV: {
   { view: 'projects', label: 'My Research', hint: 'Projects & stages', icon: SkillsIcon },
   { view: 'discovery', label: 'Discovery', hint: 'OpenAlex & Crossref', icon: SearchIcon },
   { view: 'library', label: 'Library', hint: 'Matrix & APA 7', icon: SkillsIcon },
+  { view: 'writing', label: 'Writing Studio', hint: 'Drafts & versions', icon: SkillsIcon },
+  { view: 'statistics', label: 'Statistics Lab', hint: 'CSV/XLSX engine', icon: EvalsIcon },
+  { view: 'defense', label: 'Defense Room', hint: 'Practice Q&A', icon: SkillsIcon },
   {
     view: 'providers',
     label: 'Providers',
@@ -835,15 +841,21 @@ export function AppShell({
           ? 'Research Discovery'
           : current === 'library'
             ? 'Literature Library'
-            : current === 'skills'
-              ? 'Skills'
-              : current === 'evals'
-                ? 'Evaluations'
-                : current === 'admin'
-                  ? 'Admin console'
-                  : current === 'workflow'
-                    ? 'Full record'
-                    : null
+            : current === 'writing'
+              ? 'Writing Studio'
+              : current === 'statistics'
+                ? 'Statistics Lab'
+                : current === 'defense'
+                  ? 'Defense Practice'
+                  : current === 'skills'
+                    ? 'Skills'
+                    : current === 'evals'
+                      ? 'Evaluations'
+                      : current === 'admin'
+                        ? 'Admin console'
+                        : current === 'workflow'
+                          ? 'Full record'
+                          : null
 
   return (
     <div className="h-full bg-canvas">

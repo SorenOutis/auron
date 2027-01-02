@@ -11,13 +11,16 @@ import type { ResearchProject, Workflow } from './lib/api'
 import { HOME, navigate, replaceRoute, useRoute } from './lib/router'
 import { AdminPage } from './pages/AdminPage'
 import { DashboardPage } from './pages/DashboardPage'
+import { DefensePracticePage } from './pages/DefensePracticePage'
 import { DiscoveryPage } from './pages/DiscoveryPage'
 import { EvalsPage } from './pages/EvalsPage'
 import { LibraryPage } from './pages/LibraryPage'
 import { ProjectsPage } from './pages/ProjectsPage'
 import { ProviderSettingsPage } from './pages/ProviderSettingsPage'
 import { SkillsPage } from './pages/SkillsPage'
+import { StatisticsLabPage } from './pages/StatisticsLabPage'
 import { WorkflowPage } from './pages/WorkflowPage'
+import { WritingStudioPage } from './pages/WritingStudioPage'
 
 function Workspace() {
   //: The address bar is the navigation state: a conversation, a record, and a settings
@@ -84,6 +87,9 @@ function Workspace() {
     else if (view === 'projects') navigate({ view: 'projects' })
     else if (view === 'discovery') navigate({ view: 'discovery' })
     else if (view === 'library') navigate({ view: 'library' })
+    else if (view === 'writing') navigate({ view: 'writing' })
+    else if (view === 'statistics') navigate({ view: 'statistics' })
+    else if (view === 'defense') navigate({ view: 'defense' })
     else if (view === 'skills') navigate({ view: 'skills' })
     else if (view === 'evals') navigate({ view: 'evals' })
     else if (view === 'admin') navigate({ view: 'admin' })
@@ -99,6 +105,9 @@ function Workspace() {
     else if (route.view === 'projects') document.title = 'My Research · Auron'
     else if (route.view === 'discovery') document.title = 'Research Discovery · Auron'
     else if (route.view === 'library') document.title = 'Literature Library · Auron'
+    else if (route.view === 'writing') document.title = 'Writing Studio · Auron'
+    else if (route.view === 'statistics') document.title = 'Statistics Lab · Auron'
+    else if (route.view === 'defense') document.title = 'Defense Practice · Auron'
     else if (route.view === 'skills') document.title = 'Skills · Auron'
     else if (route.view === 'evals') document.title = 'Evaluations · Auron'
     else if (route.view === 'admin') document.title = 'Admin console · Auron'
@@ -155,6 +164,15 @@ function Workspace() {
       )}
       {route.view === 'library' && (
         <LibraryPage projects={projects} activeProjectId={activeProjectId} />
+      )}
+      {route.view === 'writing' && (
+        <WritingStudioPage projects={projects} activeProjectId={activeProjectId} />
+      )}
+      {route.view === 'statistics' && (
+        <StatisticsLabPage projects={projects} activeProjectId={activeProjectId} />
+      )}
+      {route.view === 'defense' && (
+        <DefensePracticePage projects={projects} activeProjectId={activeProjectId} />
       )}
       {route.view === 'providers' && <ProviderSettingsPage />}
       {route.view === 'skills' && <SkillsPage />}

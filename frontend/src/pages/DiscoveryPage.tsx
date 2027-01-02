@@ -134,7 +134,7 @@ export function DiscoveryPage({
             </button>
           </div>
           <div className="flex flex-wrap items-center gap-4 text-[12px] text-ink-400">
-            <label className="flex items-center gap-2">
+            <label className="flex items-center gap-2 whitespace-nowrap">
               <span>From year</span>
               <input
                 type="number"
@@ -146,7 +146,7 @@ export function DiscoveryPage({
                 className="field h-8 w-24 text-[12px]"
               />
             </label>
-            <label className="flex cursor-pointer items-center gap-2">
+            <label className="flex cursor-pointer items-center gap-2 whitespace-nowrap">
               <input
                 type="checkbox"
                 checked={openAccessOnly}
@@ -155,7 +155,7 @@ export function DiscoveryPage({
               <span>Open access only</span>
             </label>
             {projects.length > 0 && (
-              <label className="flex items-center gap-2">
+              <label className="flex items-center gap-2 whitespace-nowrap">
                 <span>Add to</span>
                 <select
                   value={targetProjectId}

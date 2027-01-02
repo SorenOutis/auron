@@ -51,3 +51,17 @@
 - **Tests added:** `backend/tests/test_academic_connectors_and_citations.py`, `backend/tests/integration/test_academic_library_api.py`.
 - **Docs updated:** `docs/API.md` (`/api/academic/*`, `/api/library/sources*`, `/api/projects/{id}/sources*`, `/api/projects/{id}/literature-matrix*`, `/api/projects/{id}/citations`).
 - **Status:** `PASS`
+
+## Phases 5–9 — Documents & RAG, Writing Studio, Statistics Lab, Defense & Integrity, Production Readiness
+- **Date:** 2027-01-02
+- **Branch:** `feat/phase5-9-documents-writing-stats-defense`
+- **Migrations:** `0015_documents_and_versions.py`, `0016_statistics_and_defense.py` (applied cleanly to local PostgreSQL 17: `0014 -> 0015 -> 0016`).
+- **Commands executed:**
+  - `cd backend && uv run alembic upgrade head` → `PASS`
+  - `cd backend && uv run ruff check app tests` → `All checks passed!`
+  - `cd backend && uv run pytest -m "not integration" -q` → `456 passed`
+  - `cd backend && uv run pytest -m integration tests/integration/test_phases5_8_api.py -q` → `2 passed`
+  - `cd frontend && npm test && npm run build` → `17 passed (17)`, `133 passed (133)`, `dist/` built in `184ms`
+- **Tests added:** `backend/tests/test_documents_stats_integrity.py`, `backend/tests/integration/test_phases5_8_api.py`.
+- **Docs added/updated:** `docs/PRODUCTION_READINESS.md`, `docs/API.md`.
+- **Status:** `PASS`

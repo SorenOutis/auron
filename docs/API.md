@@ -90,6 +90,34 @@ other-account projects.
 | `DELETE` | `/api/literature-matrix/{entry_id}` | remove a matrix row (204) |
 | `GET` | `/api/projects/{project_id}/citations` | deterministic APA 7 references with missing-field warnings |
 
+## Documents, Uploads & Writing Studio
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/api/projects/{project_id}/documents` | list project manuscripts, uploads, and datasets |
+| `POST` | `/api/projects/{project_id}/documents` | create a manuscript draft with version 1 (201) |
+| `POST` | `/api/projects/{project_id}/documents/upload` | upload allowlisted `.pdf`, `.docx`, `.txt`, `.md`, `.csv`, `.xlsx` (magic-byte validated, 10 MB max) |
+| `GET` | `/api/projects/{project_id}/documents/search` | owner/project-scoped keyword passage search (`?q=&limit=`) |
+| `GET` | `/api/documents/{document_id}` | document metadata and current content |
+| `DELETE` | `/api/documents/{document_id}` | delete document metadata, chunks, versions, and stored file (204) |
+| `GET` | `/api/documents/{document_id}/versions` | list immutable manuscript versions |
+| `POST` | `/api/documents/{document_id}/versions` | save a new version snapshot and re-index passages (201) |
+| `POST` | `/api/documents/{document_id}/restore/{version_id}` | restore an earlier version as a new version snapshot |
+
+## Statistics Lab, Defense Practice & Integrity Checks
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/api/datasets/{document_id}/preview` | column type inference, missing counts, and sample rows for CSV/XLSX |
+| `POST` | `/api/datasets/{document_id}/analyze` | deterministic `descriptive`, `frequency`, `crosstab`, `correlation`, or `ttest_ind` calculation (201) |
+| `GET` | `/api/projects/{project_id}/statistics` | list saved reproducible analyses for a project |
+| `GET` | `/api/statistics/analyses/{analysis_id}` | retrieve one analysis record |
+| `POST` | `/api/projects/{project_id}/defense-sessions` | start a manuscript-grounded defense practice session (201) |
+| `GET` | `/api/defense-sessions/{session_id}` | inspect questions, answers, and feedback |
+| `POST` | `/api/defense-sessions/{session_id}/answer` | submit an answer and receive structured practice feedback |
+| `POST` | `/api/defense-sessions/{session_id}/finish` | finish session and generate practice summary |
+| `GET` | `/api/projects/{project_id}/integrity-check` | transparent attribution & metadata check (not a plagiarism/AI detector) |
+
 ## Admin
 
 All `/api/admin/*` and `/api/providers*` routes require an account with `role = 'admin'`.
