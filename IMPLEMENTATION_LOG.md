@@ -13,15 +13,41 @@
 
 ## Phase 1 — Student Identity, Verification, Recovery, Roles & Admin Area
 - **Date:** 2027-01-02
-- **Branch:** `feat/phase0-1-student-identity`
-- **Scope:** Public student registration (cannot escalate role via `extra="forbid"`), email verification & resend, password reset (revokes sessions via `token_version`), suspended account blocking, platform-managed admin-only `/api/providers*`, student workflow execution via platform admin providers, `/api/profile`, `/api/admin/*` + `audit_events`, and React `#/admin` + role-aware `AppShell` + `LoginPage` modes.
-- **Migration:** `0012_student_identity_and_roles.py` (applied cleanly to local PostgreSQL 17: `0011_skills -> 0012_student_identity_and_roles`).
+- **Branch:** `feat/phase0-1-student-identity` (PR #57)
+- **Migration:** `0012_student_identity_and_roles.py` (applied cleanly to local PostgreSQL 17).
 - **Commands executed:**
   - `cd backend && uv run alembic upgrade head` → `PASS`
   - `cd backend && uv run ruff check app tests` → `All checks passed!`
   - `cd backend && uv run pytest -m "not integration" -q` → `443 passed`
-  - `cd backend && uv run pytest -m integration tests/integration/test_student_auth_flow.py -q` → `3 passed`
-  - `cd frontend && npm test && npm run build` → `17 passed (17)`, `133 passed (133)`, `dist/` built in `385ms`
-- **Tests added:** `backend/tests/test_student_auth_and_admin.py`, `backend/tests/integration/test_student_auth_flow.py`.
-- **Docs updated:** `docs/API.md` (auth, profile, and admin routes).
+  - `cd backend && uv run pytest -m integration tests/integration/test_student_auth_flow.py -q` → `4 passed`
+  - `cd frontend && npm test && npm run build` → `17 passed (17)`, `133 passed (133)`, `dist/` built cleanly
+- **Status:** `PASS`
+
+## Phase 2 — Research Projects & Student Workspace Shell
+- **Date:** 2027-01-02
+- **Branch:** `feat/phase2-research-projects`
+- **Scope:** `research_projects` table & migration `0013_research_projects.py`, nullable `workflows.project_id` FK (`SET NULL`), `/api/projects*` CRUD + archive + overview API with `404` owner isolation, `GET /api/workflows?project_id=`, `ProjectsPage.tsx` (`#/projects`), sidebar Project switcher, `DashboardPage` skipping `api.listProviders()` for students, and `docs/API.md` update.
+- **Migration:** `0013_research_projects.py` (applied cleanly to local PostgreSQL 17: `0012_student_identity_and_roles -> 0013_research_projects`).
+- **Commands executed:**
+  - `cd backend && uv run alembic upgrade head` → `PASS`
+  - `cd backend && uv run ruff check app tests` → `All checks passed!`
+  - `cd backend && uv run pytest -m "not integration" -q` → `445 passed`
+  - `cd backend && uv run pytest -m integration tests/integration/test_projects_api.py -q` → `2 passed`
+  - `cd frontend && npm test && npm run build` → `17 passed (17)`, `133 passed (133)`, `dist/` built in `174ms`
+- **Tests added:** `backend/tests/test_projects_schemas.py`, `backend/tests/integration/test_projects_api.py`.
+- **Docs updated:** `docs/API.md` (`/api/projects*`).
+- **Status:** `PASS`
+
+## Phases 3 & 4 — Academic Discovery, Source Library, Literature Matrix & APA 7
+- **Date:** 2027-01-02
+- **Branch:** `feat/phase3-4-academic-discovery-and-matrix`
+- **Migration:** `0014_academic_sources_and_matrix.py` (applied cleanly to local PostgreSQL 17: `0013_research_projects -> 0014_academic_sources_and_matrix`).
+- **Commands executed:**
+  - `cd backend && uv run alembic upgrade head` → `PASS`
+  - `cd backend && uv run ruff check app tests` → `All checks passed!`
+  - `cd backend && uv run pytest -m "not integration" -q` → `450 passed`
+  - `cd backend && uv run pytest -m integration tests/integration/test_academic_library_api.py -q` → `2 passed`
+  - `cd frontend && npm test && npm run build` → `17 passed (17)`, `133 passed (133)`, `dist/` built in `199ms`
+- **Tests added:** `backend/tests/test_academic_connectors_and_citations.py`, `backend/tests/integration/test_academic_library_api.py`.
+- **Docs updated:** `docs/API.md` (`/api/academic/*`, `/api/library/sources*`, `/api/projects/{id}/sources*`, `/api/projects/{id}/literature-matrix*`, `/api/projects/{id}/citations`).
 - **Status:** `PASS`

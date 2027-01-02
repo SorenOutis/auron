@@ -7,11 +7,14 @@ import { AuthProvider } from './features/auth/AuthContext'
 import { useAuth } from './features/auth/auth-context'
 import { LoginPage } from './features/auth/LoginPage'
 import { api } from './lib/api'
-import type { Workflow } from './lib/api'
+import type { ResearchProject, Workflow } from './lib/api'
 import { HOME, navigate, replaceRoute, useRoute } from './lib/router'
 import { AdminPage } from './pages/AdminPage'
 import { DashboardPage } from './pages/DashboardPage'
+import { DiscoveryPage } from './pages/DiscoveryPage'
 import { EvalsPage } from './pages/EvalsPage'
+import { LibraryPage } from './pages/LibraryPage'
+import { ProjectsPage } from './pages/ProjectsPage'
 import { ProviderSettingsPage } from './pages/ProviderSettingsPage'
 import { SkillsPage } from './pages/SkillsPage'
 import { WorkflowPage } from './pages/WorkflowPage'
@@ -21,22 +24,35 @@ function Workspace() {
   //: page are all linkable, and back/forward need nothing from this component.
   const route = useRoute()
   const [conversations, setConversations] = useState<Workflow[] | null>(null)
+  const [projects, setProjects] = useState<ResearchProject[]>([])
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(true)
 
   const conversationId = route.view === 'dashboard' ? route.conversationId : null
   const openWorkflowId = route.view === 'workflow' ? route.workflowId : null
 
-  const refreshConversations = useCallback(async () => {
+  const refreshProjects = useCallback(async () => {
+    const loader = api.listProjects
+    if (typeof loader !== 'function') return
     try {
-      const page = await api.listWorkflows()
-      setConversations(page.items)
+      setProjects(await loader(false))
     } catch {
-      // The list is navigation, not the record: keep what is already known and show an
-      // honest empty list only on the first load, rather than blanking a conversation
-      // the reader is still looking at because of one failed request.
-      setConversations((current) => current ?? [])
+      // Keep existing list on transient errors.
     }
   }, [])
+
+  const refreshConversations = useCallback(async () => {
+    try {
+      const page = await api.listWorkflows(50, activeProjectId)
+      setConversations(page.items)
+    } catch {
+      setConversations((current) => current ?? [])
+    }
+  }, [activeProjectId])
+
+  useEffect(() => {
+    void refreshProjects()
+  }, [refreshProjects])
 
   useEffect(() => {
     void refreshConversations()
@@ -65,6 +81,9 @@ function Workspace() {
 
   const navigateTo = (view: View) => {
     if (view === 'providers') navigate({ view: 'providers' })
+    else if (view === 'projects') navigate({ view: 'projects' })
+    else if (view === 'discovery') navigate({ view: 'discovery' })
+    else if (view === 'library') navigate({ view: 'library' })
     else if (view === 'skills') navigate({ view: 'skills' })
     else if (view === 'evals') navigate({ view: 'evals' })
     else if (view === 'admin') navigate({ view: 'admin' })
@@ -77,6 +96,9 @@ function Workspace() {
     const openId = openWorkflowId ?? conversationId
     const title = (conversations ?? []).find((item) => item.id === openId)?.title ?? null
     if (route.view === 'providers') document.title = 'Model providers · Auron'
+    else if (route.view === 'projects') document.title = 'My Research · Auron'
+    else if (route.view === 'discovery') document.title = 'Research Discovery · Auron'
+    else if (route.view === 'library') document.title = 'Literature Library · Auron'
     else if (route.view === 'skills') document.title = 'Skills · Auron'
     else if (route.view === 'evals') document.title = 'Evaluations · Auron'
     else if (route.view === 'admin') document.title = 'Admin console · Auron'
@@ -96,6 +118,12 @@ function Workspace() {
       onOpenConversation={(id) => navigate({ view: 'dashboard', conversationId: id })}
       onDeleteConversation={deleteConversation}
       onNewChat={() => navigate(HOME)}
+      projects={projects}
+      activeProjectId={activeProjectId}
+      onSelectProject={(projectId) => {
+        setActiveProjectId(projectId)
+        navigate(HOME)
+      }}
       sidebarOpen={sidebarOpen}
       onSidebarOpenChange={setSidebarOpen}
     >
@@ -103,6 +131,7 @@ function Workspace() {
         <DashboardPage
           conversationId={conversationId}
           conversations={conversations}
+          activeProjectId={activeProjectId}
           onStartConversation={startConversation}
           onOpenRecord={openRecord}
           onManageProviders={() => navigate({ view: 'providers' })}
@@ -110,6 +139,22 @@ function Workspace() {
           sidebarOpen={sidebarOpen}
           onShowSidebar={() => setSidebarOpen(true)}
         />
+      )}
+      {route.view === 'projects' && (
+        <ProjectsPage
+          activeProjectId={activeProjectId}
+          onSelectProject={(projectId) => {
+            setActiveProjectId(projectId)
+            navigate(HOME)
+          }}
+          onProjectsChanged={refreshProjects}
+        />
+      )}
+      {route.view === 'discovery' && (
+        <DiscoveryPage projects={projects} activeProjectId={activeProjectId} />
+      )}
+      {route.view === 'library' && (
+        <LibraryPage projects={projects} activeProjectId={activeProjectId} />
       )}
       {route.view === 'providers' && <ProviderSettingsPage />}
       {route.view === 'skills' && <SkillsPage />}

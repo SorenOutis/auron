@@ -495,11 +495,133 @@ export interface WorkflowList {
 
 export type RunMode = 'auto' | 'chat' | 'research' | 'deep'
 
+export type ProjectType =
+  | 'research'
+  | 'literature_review'
+  | 'thesis'
+  | 'capstone'
+  | 'essay'
+  | 'other'
+
+export type ProjectStage =
+  | 'exploring'
+  | 'planning'
+  | 'literature'
+  | 'drafting'
+  | 'analysis'
+  | 'defense'
+  | 'completed'
+
+export interface ResearchProject {
+  id: string
+  user_id: string
+  title: string
+  topic: string | null
+  field: string | null
+  academic_level: string | null
+  project_type: ProjectType
+  stage: ProjectStage
+  status: 'active' | 'archived'
+  description: string | null
+  research_questions: string[]
+  keywords: string[]
+  citation_style: string
+  created_at: string
+  updated_at: string
+}
+
+export interface ProjectCreateInput {
+  title: string
+  topic?: string | null
+  field?: string | null
+  academic_level?: string | null
+  project_type?: ProjectType
+  stage?: ProjectStage
+  description?: string | null
+  citation_style?: string
+}
+
+export type ReadingStatus = 'unread' | 'reading' | 'reviewed' | 'excluded'
+
+export interface AcademicWorkCandidate {
+  title: string
+  authors: string[]
+  publication_year: number | null
+  venue: string | null
+  doi: string | null
+  abstract: string | null
+  publisher: string | null
+  work_type: string | null
+  is_open_access: boolean
+  landing_page_url: string | null
+  full_text_url: string | null
+  provenance: Record<string, string>
+  access_label: 'open_access' | 'abstract_only' | 'metadata_only' | string
+}
+
+export interface AcademicWork extends AcademicWorkCandidate {
+  id: string
+}
+
+export interface AcademicSearchResponse {
+  query: string
+  items: AcademicWorkCandidate[]
+  providers_used: string[]
+  warnings: string[]
+}
+
+export interface LibrarySource {
+  id: string
+  work: AcademicWork
+  reading_status: ReadingStatus
+  notes: string | null
+  tags: string[]
+  saved_at: string
+  updated_at: string
+}
+
+export interface ProjectSource {
+  id: string
+  project_id: string
+  work: AcademicWork
+  saved_at: string
+}
+
+export interface MatrixEntry {
+  id: string
+  project_id: string
+  work: AcademicWork
+  theme: string | null
+  design: string | null
+  sample: string | null
+  variables: string | null
+  method: string | null
+  findings: string | null
+  limitations: string | null
+  relevance: string | null
+  evidence_excerpt: string | null
+  updated_at: string
+}
+
+export interface CitationEntry {
+  work_id: string
+  title: string
+  apa7: string
+  warnings: string[]
+}
+
+export interface ProjectOverview {
+  project: ResearchProject
+  workflow_count: number
+  recent_workflows: Workflow[]
+}
+
 export interface WorkflowCreateInput {
   title: string
   // Optional: left out, the title and any instructions become the objective.
   objective?: string
   instructions?: string | null
+  project_id?: string | null
 }
 
 export const api = {
@@ -572,7 +694,135 @@ export const api = {
 
   listProviderModels: (id: string) => request<string[]>(`/api/providers/${id}/models`),
 
-  listWorkflows: (limit = 50) => request<WorkflowList>(`/api/workflows?limit=${limit}`),
+  listProjects: (includeArchived = false) =>
+    request<ResearchProject[]>(`/api/projects?include_archived=${includeArchived ? 'true' : 'false'}`),
+
+  createProject: (input: ProjectCreateInput) =>
+    request<ResearchProject>('/api/projects', { method: 'POST', body: input }),
+
+  getProject: (id: string) => request<ResearchProject>(`/api/projects/${id}`),
+
+  updateProject: (id: string, input: Partial<ProjectCreateInput>) =>
+    request<ResearchProject>(`/api/projects/${id}`, { method: 'PATCH', body: input }),
+
+  archiveProject: (id: string) =>
+    request<ResearchProject>(`/api/projects/${id}/archive`, { method: 'POST' }),
+
+  deleteProject: (id: string) => request<void>(`/api/projects/${id}`, { method: 'DELETE' }),
+
+  getProjectOverview: (id: string) => request<ProjectOverview>(`/api/projects/${id}/overview`),
+
+  searchAcademic: (params: {
+    q: string
+    limit?: number
+    yearFrom?: number
+    yearTo?: number
+    openAccessOnly?: boolean
+  }) => {
+    const search = new URLSearchParams({ q: params.q, limit: String(params.limit ?? 10) })
+    if (params.yearFrom) search.set('year_from', String(params.yearFrom))
+    if (params.yearTo) search.set('year_to', String(params.yearTo))
+    if (params.openAccessOnly) search.set('open_access_only', 'true')
+    return request<AcademicSearchResponse>(`/api/academic/search?${search.toString()}`)
+  },
+
+  resolveDoi: (doi: string) =>
+    request<AcademicWorkCandidate>(
+      `/api/academic/works/resolve-doi?doi=${encodeURIComponent(doi)}`,
+    ),
+
+  listLibrarySources: () => request<LibrarySource[]>('/api/library/sources'),
+
+  saveLibrarySource: (work: AcademicWorkCandidate, notes?: string) =>
+    request<LibrarySource>('/api/library/sources', {
+      method: 'POST',
+      body: {
+        work: {
+          title: work.title,
+          authors: work.authors,
+          publication_year: work.publication_year,
+          venue: work.venue,
+          doi: work.doi,
+          abstract: work.abstract,
+          publisher: work.publisher,
+          work_type: work.work_type,
+          is_open_access: work.is_open_access,
+          landing_page_url: work.landing_page_url,
+          full_text_url: work.full_text_url,
+          provenance: work.provenance,
+        },
+        notes: notes ?? null,
+      },
+    }),
+
+  updateLibrarySource: (
+    id: string,
+    input: { reading_status?: ReadingStatus; notes?: string | null; tags?: string[] },
+  ) => request<LibrarySource>(`/api/library/sources/${id}`, { method: 'PATCH', body: input }),
+
+  deleteLibrarySource: (id: string) =>
+    request<void>(`/api/library/sources/${id}`, { method: 'DELETE' }),
+
+  listProjectSources: (projectId: string) =>
+    request<ProjectSource[]>(`/api/projects/${projectId}/sources`),
+
+  addProjectSource: (projectId: string, work: AcademicWorkCandidate) =>
+    request<ProjectSource>(`/api/projects/${projectId}/sources`, {
+      method: 'POST',
+      body: {
+        work: {
+          title: work.title,
+          authors: work.authors,
+          publication_year: work.publication_year,
+          venue: work.venue,
+          doi: work.doi,
+          abstract: work.abstract,
+          publisher: work.publisher,
+          work_type: work.work_type,
+          is_open_access: work.is_open_access,
+          landing_page_url: work.landing_page_url,
+          full_text_url: work.full_text_url,
+          provenance: work.provenance,
+        },
+      },
+    }),
+
+  removeProjectSource: (projectId: string, sourceId: string) =>
+    request<void>(`/api/projects/${projectId}/sources/${sourceId}`, { method: 'DELETE' }),
+
+  listMatrixEntries: (projectId: string) =>
+    request<MatrixEntry[]>(`/api/projects/${projectId}/literature-matrix`),
+
+  upsertMatrixEntry: (
+    projectId: string,
+    input: {
+      work_id: string
+      theme?: string | null
+      design?: string | null
+      sample?: string | null
+      variables?: string | null
+      method?: string | null
+      findings?: string | null
+      limitations?: string | null
+      relevance?: string | null
+      evidence_excerpt?: string | null
+    },
+  ) =>
+    request<MatrixEntry>(`/api/projects/${projectId}/literature-matrix`, {
+      method: 'POST',
+      body: input,
+    }),
+
+  deleteMatrixEntry: (entryId: string) =>
+    request<void>(`/api/literature-matrix/${entryId}`, { method: 'DELETE' }),
+
+  listProjectCitations: (projectId: string) =>
+    request<CitationEntry[]>(`/api/projects/${projectId}/citations`),
+
+  listWorkflows: (limit = 50, projectId?: string | null) => {
+    const qs = projectId ? `&project_id=${encodeURIComponent(projectId)}` : ''
+    return request<WorkflowList>(`/api/workflows?limit=${limit}${qs}`)
+  },
 
   createWorkflow: (input: WorkflowCreateInput) =>
     request<Workflow>('/api/workflows', { method: 'POST', body: input }),

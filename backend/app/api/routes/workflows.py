@@ -12,6 +12,7 @@ Two conventions worth noting:
 from __future__ import annotations
 
 import uuid
+from typing import Annotated
 
 from fastapi import APIRouter, Header, Query, Response, status
 from sqlalchemy import select
@@ -63,9 +64,10 @@ async def list_workflows(
     session: DbSession,
     limit: int = Query(default=20, ge=1, le=100),
     cursor: str | None = Query(default=None),
+    project_id: Annotated[uuid.UUID | None, Query()] = None,
 ) -> WorkflowListOut:
     items, next_cursor = await service.list_workflows(
-        session, user.id, limit=limit, cursor=cursor
+        session, user.id, limit=limit, cursor=cursor, project_id=project_id
     )
     return WorkflowListOut(
         items=[WorkflowOut.model_validate(item) for item in items], next_cursor=next_cursor

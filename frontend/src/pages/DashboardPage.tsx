@@ -8,7 +8,7 @@ import { EarlierAnswer, IdleTurn, ThinkingTurn, UserTurn } from '../components/c
 import { ConversationInspector } from '../components/chat/ConversationInspector'
 import { Welcome } from '../components/chat/DashboardWelcome'
 import { SourcePreview, SourcePreviewSheet } from '../components/sources/SourcePreview'
-import { describeError } from '../features/auth/auth-context'
+import { describeError, useAuth } from '../features/auth/auth-context'
 import { useRunMonitor } from '../features/runs/useRunMonitor'
 import { api } from '../lib/api'
 import type { ProviderConfig, RunDetail, RunMode, Skill, Workflow, WorkflowSource } from '../lib/api'
@@ -31,6 +31,7 @@ type PreviewTarget =
 export function DashboardPage({
   conversationId,
   conversations,
+  activeProjectId = null,
   onStartConversation,
   onOpenRecord,
   onManageProviders,
@@ -40,6 +41,7 @@ export function DashboardPage({
 }: {
   conversationId: string | null
   conversations: Workflow[] | null
+  activeProjectId?: string | null
   onStartConversation: (workflow: Workflow) => void
   onOpenRecord: (id: string) => void
   onManageProviders: () => void
@@ -47,6 +49,8 @@ export function DashboardPage({
   sidebarOpen?: boolean
   onShowSidebar?: () => void
 }) {
+  const { user } = useAuth()
+  const isStudent = user?.role === 'student'
   const monitor = useRunMonitor(conversationId)
   const workflow = monitor.workflow
   const currentRunId = monitor.run?.id
@@ -121,11 +125,15 @@ export function DashboardPage({
   }, [workflowId, earlierRunIds, runDetails])
 
   useEffect(() => {
+    if (isStudent) {
+      setProviders([])
+      return
+    }
     void api
       .listProviders()
       .then(setProviders)
       .catch(() => setProviders([]))
-  }, [])
+  }, [isStudent])
 
   // A conversation that arrives from the composer has a workflow but no run yet. Start
   // it once the monitor has loaded the workflow, so the run is created against the real
@@ -375,6 +383,7 @@ export function DashboardPage({
       const workflow = await api.createWorkflow({
         title: deriveTitle(message),
         ...(message.length >= 10 ? { objective: message } : {}),
+        ...(activeProjectId ? { project_id: activeProjectId } : {}),
       })
       pendingStartMode.current = targetMode
       pendingStartSkill.current = selectedSkill?.slug

@@ -18,7 +18,19 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app import __version__
-from app.api.routes import admin, auth, evals, health, profile, providers, runs, skills, workflows
+from app.api.routes import (
+    academic,
+    admin,
+    auth,
+    evals,
+    health,
+    profile,
+    projects,
+    providers,
+    runs,
+    skills,
+    workflows,
+)
 from app.core.errors import AuronError, ErrorCode
 from app.core.logging import configure_logging, set_request_id
 from app.core.settings import Settings, get_settings
@@ -139,6 +151,8 @@ def create_app(settings: Settings | None = None, *, seed: bool = True) -> FastAP
     app.include_router(health.router)
     app.include_router(auth.router)
     app.include_router(profile.router)
+    app.include_router(projects.router)
+    app.include_router(academic.router)
     app.include_router(admin.router)
     app.include_router(providers.router)
     app.include_router(workflows.router)
